@@ -97,9 +97,10 @@ export function LeadLogo({ text }: { text: string }) {
 // Full leads-table row (used by Leads Table + Overview recent activity)
 export type LeadCol = 'contact' | 'email' | 'phone' | 'channel' | 'stage' | 'qualified' | 'country' | 'last' | 'seniority' | 'links';
 
-export function LeadRow({ l, cols, onClick, highlight }: { l: Lead; cols: LeadCol[]; onClick?: () => void; highlight?: boolean }) {
+export function LeadRow({ l, cols, onClick, highlight, onHighlightClear }: { l: Lead; cols: LeadCol[]; onClick?: () => void; highlight?: boolean; onHighlightClear?: () => void }) {
+  const handleClick = highlight && onHighlightClear ? onHighlightClear : onClick;
   return (
-    <tr className={[onClick ? 'clickable' : '', highlight ? 'row-hl' : ''].filter(Boolean).join(' ') || undefined} onClick={onClick}>
+    <tr className={[handleClick ? 'clickable' : '', highlight ? 'row-hl' : ''].filter(Boolean).join(' ') || undefined} onClick={handleClick}>
       <td>
         <div className="lead-co">
           <LeadLogo text={l.company} />

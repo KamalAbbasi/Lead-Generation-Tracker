@@ -5,7 +5,7 @@
 import { useState, useMemo, useRef, useEffect } from 'react';
 import type { WarmData, WarmLead } from '@/lib/types';
 import { Pager } from './primitives';
-import { IcSearch, IcChevronDown, IcExternal } from './icons';
+import { IcSearch, IcChevronDown, IcExternal, IcLinkedin } from './icons';
 
 const PER_PAGE = 10;
 const DATES = [
@@ -75,6 +75,40 @@ function DateDrop({ value, onChange }: { value: string; onChange: (v: string) =>
       )}
     </div>
   );
+}
+
+function detectPlatform(url: string): { label: string; color: string; isLi: boolean } {
+  const l = url.toLowerCase();
+  if (l.includes('linkedin.com')) return { label: 'LinkedIn', color: '#2477D4', isLi: true };
+  if (l.includes('facebook.com')) return { label: 'Facebook', color: '#1877F2', isLi: false };
+  if (l.includes('instagram.com')) return { label: 'Instagram', color: '#E1306C', isLi: false };
+  if (l.includes('twitter.com') || l.includes('x.com')) return { label: 'Twitter/X', color: '#1DA1F2', isLi: false };
+  return { label: 'Website', color: '', isLi: false };
+}
+
+function parseLinks(raw: string | undefined): Array<{ url: string; label: string; color: string; isLi: boolean }> {
+  if (!raw?.trim()) return [];
+  const found: string[] = [];
+  // 1. Extract any full http(s):// URLs — works regardless of separator (space, comma, newline)
+  const httpRe = /https?:\/\/[^\s,;\n"'<>()\[\]{}]+/gi;
+  let m: RegExpExecArray | null;
+  while ((m = httpRe.exec(raw)) !== null) {
+    found.push(m[0].replace(/[.,;]+$/, '')); // strip trailing punctuation
+  }
+  // 2. If nothing matched, fall back to splitting on whitespace/delimiters and
+  //    keeping tokens that look like bare domains (contain a dot + TLD)
+  if (found.length === 0) {
+    found.push(
+      ...raw
+        .split(/[\s,;\n]+/)
+        .map(s => s.trim())
+        .filter(s => s.length > 4 && /[a-z0-9]\.[a-z]{2,}/i.test(s)),
+    );
+  }
+  return [...new Set(found)].map(url => {
+    const normalized = /^https?:\/\//i.test(url) ? url : `https://${url}`;
+    return { url: normalized, ...detectPlatform(normalized) };
+  });
 }
 
 export function WarmLeadsView({ w, highlightSnos, onHighlightClear }: {
@@ -185,6 +219,8 @@ export function WarmLeadsView({ w, highlightSnos, onHighlightClear }: {
                 key={start + i}
                 data-sno={l.sno || ''}
                 className={highlightSnos?.includes(l.sno) ? 'row-hl' : ''}
+                onClick={highlightSnos?.includes(l.sno) ? () => onHighlightClear?.() : undefined}
+                style={highlightSnos?.includes(l.sno) ? { cursor: 'pointer' } : undefined}
               >
                 <td className="muted-cell num" style={{ fontWeight: 600 }}>{l.sno || '—'}</td>
                 <td className="muted-cell" style={{ whiteSpace: 'nowrap' }}>{l.date || '-'}</td>
@@ -199,18 +235,31 @@ export function WarmLeadsView({ w, highlightSnos, onHighlightClear }: {
                 <td>{l.leadStatus ? <Tag text={l.leadStatus} color={STATUS_COLOR[l.leadStatus] || '#6B7280'} /> : <span style={{ color: 'var(--text-3)' }}>—</span>}</td>
                 <td className="muted-cell">{l.followup ? 'Yes' : '—'}</td>
                 <td>
-                  {l.link ? (
-                    <a
-                      href={/^https?:\/\//i.test(l.link) ? l.link : `https://${l.link}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="lead-link-btn"
-                      title={l.link}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <IcExternal style={{ width: 13, height: 13 }} /><span>Open</span>
-                    </a>
-                  ) : <span style={{ color: 'var(--text-3)' }}>—</span>}
+                  {(() => {
+                    const links = parseLinks(l.link);
+                    if (!links.length) return <span style={{ color: 'var(--text-3)' }}>—</span>;
+                    return (
+                      <div className="lead-links">
+                        {links.map((lnk, j) => (
+                          <a
+                            key={j}
+                            href={lnk.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={`lead-link-btn${lnk.isLi ? ' lead-link-li' : ''}`}
+                            style={lnk.color && !lnk.isLi ? { color: lnk.color, background: `color-mix(in srgb, ${lnk.color} 15%, transparent)`, borderColor: `color-mix(in srgb, ${lnk.color} 30%, transparent)` } : undefined}
+                            title={lnk.url}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {lnk.isLi
+                              ? <IcLinkedin style={{ width: 13, height: 13 }} />
+                              : <IcExternal style={{ width: 13, height: 13 }} />}
+                            <span>{lnk.label}</span>
+                          </a>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </td>
               </tr>
             )) : <tr><td colSpan={13} style={{ textAlign: 'center', color: 'var(--text-3)', padding: 22 }}>No leads match these filters</td></tr>}

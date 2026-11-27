@@ -181,7 +181,7 @@ export function LeadsView({ data, highlightEmails, onHighlightClear }: {
           </thead>
           <tbody>
             {pageRows.length ? pageRows.map((l, i) => (
-              <LeadRow key={start + i} l={l} cols={cols} highlight={!!(highlightEmails?.includes(l.email))} />
+              <LeadRow key={start + i} l={l} cols={cols} highlight={!!(highlightEmails?.includes(l.email))} onHighlightClear={onHighlightClear} />
             )) : <tr><td colSpan={cols.length + 1} style={{ textAlign: 'center', color: 'var(--text-3)', padding: 22 }}>No leads match these filters</td></tr>}
           </tbody>
         </table>

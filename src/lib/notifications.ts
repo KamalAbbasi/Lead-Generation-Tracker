@@ -45,6 +45,24 @@ export interface DataSnapshot {
 const NOTIF_KEY = 'er-notifications';
 const READ_KEY = 'er-notif-read';
 const MAX_STORED = 200;
+const SNAP_KEY = 'er-snap';
+const SNAP_TTL = 7_200_000; // 2 hours
+
+export function saveSnapshot(snap: DataSnapshot): void {
+  try {
+    localStorage.setItem(SNAP_KEY, JSON.stringify({ snap, ts: Date.now() }));
+  } catch { /* storage may be unavailable */ }
+}
+
+export function loadSnapshot(): DataSnapshot | null {
+  try {
+    const raw = localStorage.getItem(SNAP_KEY);
+    if (!raw) return null;
+    const { snap, ts } = JSON.parse(raw);
+    if (Date.now() - ts > SNAP_TTL) return null;
+    return snap as DataSnapshot;
+  } catch { return null; }
+}
 
 export function loadNotifications(): Notification[] {
   try {
@@ -250,7 +268,7 @@ export function diffSnapshots(
       if (fp.emailStage !== 'Replied' && l.emailStage === 'Replied') replied.push({ name: nm, email: l.email });
       else if (fp.emailStage !== 'Opened' && l.emailStage === 'Opened') opened.push({ name: nm, email: l.email });
       if (fp.liStage !== 'Accepted' && l.liStage === 'Accepted') accepted.push({ name: nm, email: l.email });
-      if (fp.followupCount < l.followupCount) fu.push({ name: nm, email: l.email });
+      if (Number(fp.followupCount) < Number(l.followupCount)) fu.push({ name: nm, email: l.email });
     }
 
     const pushCold = (items: { name: string; email: string }[], type: NotifType, verb: string) => {

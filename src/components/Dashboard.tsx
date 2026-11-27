@@ -12,7 +12,7 @@ import { IcGrid, IcMail, IcLinkedin, IcTrend, IcRows, IcCompare, IcSun, IcMoon, 
 import { LogoMark } from './Logo';
 import { NotificationBell } from './NotificationBell';
 import type { Notification, DataSnapshot } from '@/lib/notifications';
-import { loadNotifications, saveNotifications, getReadTs, markRead, makeSnapshot, diffSnapshots } from '@/lib/notifications';
+import { loadNotifications, saveNotifications, getReadTs, markRead, makeSnapshot, diffSnapshots, saveSnapshot, loadSnapshot } from '@/lib/notifications';
 
 type Scraper = 'api' | 'gmap';
 type SubView = 'email' | 'linkedin' | 'followups';
@@ -62,8 +62,6 @@ export default function Dashboard() {
   const prevSnapshotRef = useRef<DataSnapshot | null>(null);
   const [highlightSnos, setHighlightSnos] = useState<string[]>([]);
   const [highlightPipe, setHighlightPipe] = useState<'cold' | 'warm'>('warm');
-  const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   // Load persisted notifications after mount (localStorage unavailable during SSR)
   useEffect(() => {
     try {
@@ -71,6 +69,7 @@ export default function Dashboard() {
       const readTs = getReadTs();
       setNotifications(all);
       setUnreadCount(all.filter(n => n.ts > readTs).length);
+      prevSnapshotRef.current = loadSnapshot();
     } catch { /* ignore */ }
   }, []);
 
@@ -89,8 +88,6 @@ export default function Dashboard() {
       else { setPipe('cold'); setNav('leads'); }
       setHighlightSnos(snos);
       setHighlightPipe(detectedPipe);
-      if (highlightTimer.current) clearTimeout(highlightTimer.current);
-      highlightTimer.current = setTimeout(() => setHighlightSnos([]), 6000);
     } catch { /* ignore */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -152,6 +149,7 @@ export default function Dashboard() {
         setUnreadCount(c => c + newNotifs.length);
       }
     }
+    saveSnapshot(snap);
     prevSnapshotRef.current = snap;
   }, [data]);
 
@@ -168,8 +166,6 @@ export default function Dashboard() {
     else { setPipe('cold'); setNav('leads'); }
     setHighlightSnos(notif.snos);
     setHighlightPipe(detectedPipe);
-    if (highlightTimer.current) clearTimeout(highlightTimer.current);
-    highlightTimer.current = setTimeout(() => setHighlightSnos([]), 6000);
   }, []);
 
   // Manual refresh — same pull the 15s poller runs. Spins for at least a beat
