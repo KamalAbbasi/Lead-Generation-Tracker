@@ -1,36 +1,62 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# East River — LeadGen Dashboard (Next.js)
 
-## Getting Started
+Live lead-outreach analytics for **East River**, reading directly from the Google
+Sheet (both scrapers: *API Leads Finder* + *Google Map Leads*). Every KPI, funnel,
+chart and table is computed live from the sheet — nothing is hardcoded.
 
-First, run the development server:
+## Stack
+
+- **Next.js 16** (App Router, React 19) + **TypeScript**
+- **Recharts** for trend / donut / comparison charts
+- **googleapis** service account (read-only) as the data source
+- Light/dark theme (persisted), 15s live polling, containerized for Cloud Run / Vercel
+
+## Run locally
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npm run dev      # http://localhost:3100
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+No env vars are needed for local dev — `src/lib/sheets.ts` falls back to the
+service-account key in the parent folder (`../leadgen-dashboard-*.json`).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Production build:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run build
+npm run start    # http://localhost:3100
+```
 
-## Learn More
+## How it maps to the sheet
 
-To learn more about Next.js, take a look at the following resources:
+`src/lib/sheets.ts` is the single source of truth. The `MAP` object maps each
+semantic field (email sent, opens, replies, LinkedIn accepted, country, status…)
+to the exact sheet header per tab. **If a column is renamed in the sheet, edit
+`MAP` — nothing else.** Empty columns compute correctly (as 0 / blank) and fill in
+automatically as the sheet is populated.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- `/api/data` — server route: reads both tabs, computes all metrics, 8s cache.
+- `src/components/Dashboard.tsx` — shell, scraper toggle, theme, live polling.
+- `src/components/views.tsx` / `LeadsView.tsx` — the six views.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Deploy
 
-## Deploy on Vercel
+### Vercel
+Import the repo, set the project root to `web/`, add env var
+**`GOOGLE_CREDENTIALS_JSON`** (paste the whole service-account key JSON) and
+optionally `SHEET_ID`. Deploy.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+### Cloud Run (Docker)
+```bash
+docker build -t leadgen-dashboard .
+# provide creds as a secret at runtime — never bake the key into the image:
+docker run -p 8080:8080 \
+  -e GOOGLE_CREDENTIALS_JSON="$(cat ../leadgen-dashboard-*.json)" \
+  leadgen-dashboard
+```
+See `.env.example` for all supported variables.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+> **Security:** the service-account JSON is a secret. It is git-ignored and must
+> only be provided at runtime via `GOOGLE_CREDENTIALS_JSON` (or a mounted file via
+> `GOOGLE_APPLICATION_CREDENTIALS`). Never commit it.

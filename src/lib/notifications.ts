@@ -1,0 +1,281 @@
+// Notification types, localStorage helpers, and change-detection logic.
+import type { DashboardData, Lead } from './types';
+
+export type NotifType = 'new_lead' | 'reply' | 'opened' | 'followup' | 'interested' | 'change';
+
+export interface Notification {
+  id: string;
+  ts: number;
+  type: NotifType;
+  title: string;
+  body: string;
+  pipeline: 'cold' | 'warm';
+  snos?: string[];
+}
+
+export interface WarmLeadFP {
+  replied: boolean;
+  opened: boolean;
+  emailSent: boolean;
+  connected: boolean;
+  followup: boolean;
+  leadStatus: string;
+  active: string;
+}
+
+export interface ColdLeadFP {
+  stage: string;
+  emailStage: string;
+  liStage: string;
+  followupCount: number;
+  rowNum: number;
+  name: string;
+  company: string;
+}
+
+export interface DataSnapshot {
+  apiLeads: number;
+  gmapLeads: number;
+  warmLeads: number;
+  warmFP: Record<string, WarmLeadFP>;
+  apiFP: Record<string, ColdLeadFP>;
+  gmapFP: Record<string, ColdLeadFP>;
+}
+
+const NOTIF_KEY = 'er-notifications';
+const READ_KEY = 'er-notif-read';
+const MAX_STORED = 200;
+
+export function loadNotifications(): Notification[] {
+  try {
+    const raw = localStorage.getItem(NOTIF_KEY);
+    if (!raw) return [];
+    return JSON.parse(raw) as Notification[];
+  } catch { return []; }
+}
+
+export function saveNotifications(notifs: Notification[]): void {
+  try {
+    localStorage.setItem(NOTIF_KEY, JSON.stringify(notifs.slice(-MAX_STORED)));
+  } catch { /* storage may be unavailable */ }
+}
+
+export function getReadTs(): number {
+  try { return parseInt(localStorage.getItem(READ_KEY) || '0', 10) || 0; }
+  catch { return 0; }
+}
+
+export function markRead(): void {
+  try { localStorage.setItem(READ_KEY, String(Date.now())); }
+  catch { /* ignore */ }
+}
+
+export function formatRelTime(ts: number): string {
+  const diff = Date.now() - ts;
+  if (diff < 60_000) return 'just now';
+  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
+  return new Date(ts).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+export function formatAbsTime(ts: number): string {
+  return new Date(ts).toLocaleString('en-US', {
+    year: 'numeric', month: 'short', day: 'numeric',
+    hour: 'numeric', minute: '2-digit', hour12: true,
+  });
+}
+
+export function formatSnoList(snos: string[]): string {
+  if (snos.length === 0) return '';
+  if (snos.length === 1) return snos[0];
+  const nums = snos.map(s => parseInt(s.replace(/\D/g, ''), 10));
+  const allNumeric = nums.every(n => !isNaN(n));
+  if (allNumeric) {
+    const sorted = [...nums].sort((a, b) => a - b);
+    const consecutive = sorted.every((n, i) => i === 0 || n === sorted[i - 1] + 1);
+    if (consecutive) return `${sorted[0]}–${sorted[sorted.length - 1]}`;
+    if (sorted.length <= 10) {
+      if (sorted.length === 2) return `${sorted[0]} and ${sorted[1]}`;
+      return `${sorted.slice(0, -1).join(', ')} and ${sorted[sorted.length - 1]}`;
+    }
+    return `${sorted.slice(0, 5).join(', ')}… (+${sorted.length - 5} more)`;
+  }
+  if (snos.length === 2) return `${snos[0]} and ${snos[1]}`;
+  if (snos.length <= 5) return `${snos.slice(0, -1).join(', ')} and ${snos[snos.length - 1]}`;
+  return `${snos.slice(0, 5).join(', ')}… (+${snos.length - 5} more)`;
+}
+
+export function makeSnapshot(d: DashboardData): DataSnapshot {
+  const warmFP: Record<string, WarmLeadFP> = {};
+  for (const l of d.warm.leads) {
+    if (!l.sno) continue;
+    warmFP[l.sno] = {
+      replied: l.replied,
+      opened: l.opened,
+      emailSent: l.emailSent,
+      connected: l.connected,
+      followup: l.followup,
+      leadStatus: l.leadStatus,
+      active: l.active,
+    };
+  }
+  const apiFP: Record<string, ColdLeadFP> = {};
+  d.scrapers.api.leads.forEach((l, i) => {
+    if (!l.email) return;
+    apiFP[l.email] = {
+      stage: l.stage, emailStage: l.emailStage, liStage: l.liStage,
+      followupCount: l.followupCount, rowNum: i + 1, name: l.name, company: l.company,
+    };
+  });
+  const gmapFP: Record<string, ColdLeadFP> = {};
+  d.scrapers.gmap.leads.forEach((l, i) => {
+    if (!l.email) return;
+    gmapFP[l.email] = {
+      stage: l.stage, emailStage: l.emailStage, liStage: l.liStage,
+      followupCount: l.followupCount, rowNum: i + 1, name: l.name, company: l.company,
+    };
+  });
+  return {
+    apiLeads: d.scrapers.api.totalLeads,
+    gmapLeads: d.scrapers.gmap.totalLeads,
+    warmLeads: d.warm.total,
+    warmFP, apiFP, gmapFP,
+  };
+}
+
+export function diffSnapshots(
+  prev: DataSnapshot,
+  curr: DataSnapshot,
+  data: DashboardData,
+): Notification[] {
+  const notifs: Notification[] = [];
+  const now = Date.now();
+  let seq = 0;
+  const id = () => `${now}-${(seq++).toString().padStart(3, '0')}`;
+
+  // ---- WARM LEADS ----
+  const newWarm = data.warm.leads.filter(l => l.sno && !prev.warmFP[l.sno]);
+  if (newWarm.length > 0) {
+    const snos = newWarm.map(l => l.sno).filter(Boolean) as string[];
+    const t = formatSnoList(snos);
+    notifs.push({
+      id: id(), ts: now, type: 'new_lead', pipeline: 'warm', snos,
+      title: snos.length === 1
+        ? `New Lead Added: S. No. ${snos[0]}`
+        : `${snos.length} New Leads Added: S. No. ${t}`,
+      body: snos.length === 1
+        ? `Warm lead S. No. ${snos[0]} added to Master Sheet`
+        : `S. No. ${t}`,
+    });
+  }
+
+  const warmReplied: string[] = [];
+  const warmOpened: string[] = [];
+  const warmFollowup: string[] = [];
+  const warmConnected: string[] = [];
+  const statusChanged: Record<string, string[]> = {};
+
+  for (const l of data.warm.leads) {
+    if (!l.sno || !prev.warmFP[l.sno]) continue;
+    const fp = prev.warmFP[l.sno];
+    if (!fp.replied && l.replied) {
+      warmReplied.push(l.sno);
+    } else if (!fp.opened && l.opened) {
+      warmOpened.push(l.sno);
+    } else if (!fp.followup && l.followup) {
+      warmFollowup.push(l.sno);
+    } else if (!fp.connected && l.connected) {
+      warmConnected.push(l.sno);
+    } else if (fp.leadStatus !== l.leadStatus && l.leadStatus) {
+      const norm = l.leadStatus === 'Intrested' ? 'Interested' : l.leadStatus;
+      (statusChanged[norm] = statusChanged[norm] || []).push(l.sno);
+    }
+  }
+
+  const pushWarm = (snos: string[], type: NotifType, verb: string) => {
+    if (!snos.length) return;
+    const t = formatSnoList(snos);
+    notifs.push({
+      id: id(), ts: now, type, pipeline: 'warm', snos,
+      title: snos.length === 1
+        ? `S. No. ${snos[0]}: ${verb}`
+        : `${snos.length} leads — ${verb}: S. No. ${t}`,
+      body: `S. No. ${t}`,
+    });
+  };
+  pushWarm(warmReplied, 'reply', 'has replied');
+  pushWarm(warmOpened, 'opened', 'opened the email');
+  pushWarm(warmFollowup, 'followup', 'follow-up sent');
+  pushWarm(warmConnected, 'change', 'LinkedIn connected');
+
+  for (const [status, snos] of Object.entries(statusChanged)) {
+    const t = formatSnoList(snos);
+    const isInt = status === 'Interested';
+    notifs.push({
+      id: id(), ts: now, type: isInt ? 'interested' : 'change', pipeline: 'warm', snos,
+      title: snos.length === 1
+        ? `S. No. ${snos[0]}: status → ${status}`
+        : `${snos.length} leads → ${status}: S. No. ${t}`,
+      body: `S. No. ${t}`,
+    });
+  }
+
+  // ---- COLD LEADS ----
+  const diffCold = (src: 'api' | 'gmap', prevFP: Record<string, ColdLeadFP>, leads: Lead[]) => {
+    const lbl = src === 'api' ? 'API Finder' : 'GMap';
+    const newLeads = leads.filter(l => l.email && !prevFP[l.email]);
+    if (newLeads.length > 0) {
+      const rowNums = newLeads.map(l => { const i = leads.indexOf(l); return String(i + 1); });
+      const emails = newLeads.map(l => l.email).filter(Boolean) as string[];
+      const t = formatSnoList(rowNums);
+      const names = newLeads.slice(0, 3).map(l => l.name || l.company).filter(Boolean).join(', ');
+      notifs.push({
+        id: id(), ts: now, type: 'new_lead', pipeline: 'cold', snos: emails,
+        title: rowNums.length === 1
+          ? `New Lead Added: Row #${rowNums[0]} (${lbl})`
+          : `${rowNums.length} New Leads Added (${lbl})`,
+        body: names || `Rows ${t}`,
+      });
+    }
+
+    const replied: { name: string; email: string }[] = [];
+    const opened: { name: string; email: string }[] = [];
+    const fu: { name: string; email: string }[] = [];
+    const accepted: { name: string; email: string }[] = [];
+
+    for (const l of leads) {
+      if (!l.email || !prevFP[l.email]) continue;
+      const fp = prevFP[l.email];
+      const nm = l.name || l.company || l.email;
+      if (fp.emailStage !== 'Replied' && l.emailStage === 'Replied') replied.push({ name: nm, email: l.email });
+      else if (fp.emailStage !== 'Opened' && l.emailStage === 'Opened') opened.push({ name: nm, email: l.email });
+      if (fp.liStage !== 'Accepted' && l.liStage === 'Accepted') accepted.push({ name: nm, email: l.email });
+      if (fp.followupCount < l.followupCount) fu.push({ name: nm, email: l.email });
+    }
+
+    const pushCold = (items: { name: string; email: string }[], type: NotifType, verb: string) => {
+      if (!items.length) return;
+      const names = items.map(i => i.name);
+      const emails = items.map(i => i.email);
+      const body = names.length <= 5
+        ? names.join(', ')
+        : `${names.slice(0, 5).join(', ')}… (+${names.length - 5} more)`;
+      notifs.push({
+        id: id(), ts: now, type, pipeline: 'cold', snos: emails,
+        title: names.length === 1
+          ? `${names[0]}: ${verb} (${lbl})`
+          : `${names.length} ${verb} (${lbl})`,
+        body,
+      });
+    };
+    pushCold(replied, 'reply', 'email replied');
+    pushCold(opened, 'opened', 'emails opened');
+    pushCold(accepted, 'change', 'LinkedIn accepted');
+    pushCold(fu, 'followup', 'follow-ups sent');
+  };
+
+  diffCold('api', prev.apiFP, data.scrapers.api.leads);
+  diffCold('gmap', prev.gmapFP, data.scrapers.gmap.leads);
+
+  return notifs;
+}

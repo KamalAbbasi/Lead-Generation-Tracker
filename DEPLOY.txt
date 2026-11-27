@@ -1,0 +1,96 @@
+================================================================
+East River · Leads Outreach — Deployment Notes (for Majid)
+================================================================
+
+WHAT THIS IS
+  A Next.js 16 (App Router, React 19) dashboard that reads a private
+  Google Sheet (read-only, service account) and shows live outreach
+  analytics. Auto-refreshes every 15s. Containerized — Dockerfile included.
+
+TARGET
+  Google Cloud Run (container). Listens on PORT 8080 (already set in the
+  Dockerfile; binds 0.0.0.0). Stateless, no database.
+
+----------------------------------------------------------------
+1) THE ONE SECRET YOU NEED
+----------------------------------------------------------------
+  The app needs the Google service-account key to read the sheet.
+  It is NOT in this zip (kept out on purpose — it's a secret).
+  Adeel/Talha will send you the file:  leadgen-dashboard-*.json
+
+  Provide it to the app as an env var named:
+      GOOGLE_CREDENTIALS_JSON   =  <the full JSON contents on one line>
+
+  Recommended: store it in Secret Manager and mount it, e.g.
+      gcloud secrets create er-sa-key --data-file=leadgen-dashboard-XXXX.json
+      # then on deploy:  --set-secrets=GOOGLE_CREDENTIALS_JSON=er-sa-key:latest
+
+  Optional env vars (defaults are fine, override only if needed):
+      SHEET_ID   = 19ewzV8jrr2uaWJ21kBuoZHwD65uK78wlzWM8mXoR4rk   (default already set)
+      CACHE_MS   = 8000                                            (server cache window)
+
+  LOGIN (shared team credentials — the app now has a login page):
+      Defaults work out of the box: username "erdleads", password "eastriver".
+      Override without a code change via env vars if you want:
+        AUTH_USER=erdleads
+        AUTH_PASSWORD=eastriver
+      Recommended: set a long random AUTH_SECRET in production (it signs the
+      session cookie). If unset, a built-in dev default is used.
+        AUTH_SECRET=<long-random-string>
+
+  WARM LEADS SHEET (no action needed):
+      The dashboard also reads a SECOND sheet (Warm leads) — the "Master Sheet"
+      tab of spreadsheet 1k40dTnm_-BHJgaPPJ7v4UYFGSahWy4HnuuDmQeZ5dmw. The same
+      service account is already shared as Viewer on it, and the ID is built in,
+      so nothing extra to configure. (Override with WARM_SHEET_ID env if it ever moves.)
+
+  KEYLESS OPTION (recommended if you prefer no key file at all):
+      Instead of the secret above, attach the service account
+      (leadgen-dashboard-501110-...@...iam.gserviceaccount.com) to the Cloud Run
+      service. The app then authenticates via Application Default Credentials —
+      no GOOGLE_CREDENTIALS_JSON needed. IMPORTANT: it must be that SAME service
+      account (it's already shared as Viewer on the sheet); a different default
+      SA won't have sheet access unless you share the sheet with it too.
+        gcloud run deploy leads-outreach --source . --region <region> --port 8080 \
+          --service-account=leadgen-dashboard-501110-...@...iam.gserviceaccount.com \
+          --no-allow-unauthenticated
+
+----------------------------------------------------------------
+2) DEPLOY (Cloud Run) — either path works
+----------------------------------------------------------------
+  A) Straight from source (uses the included Dockerfile):
+      gcloud run deploy leads-outreach \
+        --source . \
+        --region <your-region> \
+        --port 8080 \
+        --set-secrets=GOOGLE_CREDENTIALS_JSON=er-sa-key:latest \
+        --no-allow-unauthenticated
+
+  B) Build image then deploy:
+      gcloud builds submit --tag gcr.io/<PROJECT>/leads-outreach
+      gcloud run deploy leads-outreach \
+        --image gcr.io/<PROJECT>/leads-outreach \
+        --region <your-region> --port 8080 \
+        --set-secrets=GOOGLE_CREDENTIALS_JSON=er-sa-key:latest \
+        --no-allow-unauthenticated
+
+----------------------------------------------------------------
+3) ACCESS CONTROL — IMPORTANT (private lead data)
+----------------------------------------------------------------
+  The app itself has NO login yet. Do NOT expose it publicly.
+  Keep it restricted — e.g. deploy with --no-allow-unauthenticated and
+  put it behind IAP / restrict to the @eastriverdigital.com org, however
+  you normally lock down internal tools. Only the team should reach it.
+
+----------------------------------------------------------------
+4) LOCAL SMOKE TEST (optional, before Cloud Run)
+----------------------------------------------------------------
+  docker build -t leads-outreach .
+  docker run -p 8080:8080 \
+    -e GOOGLE_CREDENTIALS_JSON="$(cat /path/to/leadgen-dashboard-XXXX.json)" \
+    leads-outreach
+  # open http://localhost:8080  → should show live numbers
+
+Health check endpoint: GET /api/data returns JSON (200) when the sheet is reachable.
+
+Questions → Adeel / Talha. Thanks!
