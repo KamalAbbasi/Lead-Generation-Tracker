@@ -11,7 +11,7 @@ import { IcGrid, IcMail, IcLinkedin, IcTrend, IcRows, IcCompare, IcSun, IcMoon, 
 import { LogoMark } from './Logo';
 import { NotificationBell } from './NotificationBell';
 import type { Notification, DataSnapshot } from '@/lib/notifications';
-import { loadNotifications, saveNotifications, getReadTs, markRead, makeSnapshot, diffSnapshots, saveSnapshot, loadSnapshot, deduplicateNotifs, loadWarmSnos, saveWarmSnos } from '@/lib/notifications';
+import { loadNotifications, saveNotifications, getReadTs, markRead, makeSnapshot, diffSnapshots, saveSnapshot, loadSnapshot, deduplicateNotifs, loadMaxWarmSno, saveMaxWarmSno } from '@/lib/notifications';
 
 type Scraper = 'api' | 'gmap';
 type SubView = 'email' | 'linkedin' | 'followups';
@@ -66,7 +66,9 @@ export default function Dashboard() {
     [pipeNotifications, readTs],
   );
   const prevSnapshotRef = useRef<DataSnapshot | null>(null);
-  const warmSnosRef = useRef<Set<string>>(new Set());
+  // Tracks the highest warm lead S.No. seen — used for reliable new-lead detection.
+  // Survives snapshot resets and version bumps; backed by localStorage (er-warm-max).
+  const maxWarmSnoRef = useRef<number>(0);
   const [highlightSnos, setHighlightSnos] = useState<string[]>([]);
   const [highlightPipe, setHighlightPipe] = useState<'cold' | 'warm'>('warm');
   // Load persisted notifications after mount (localStorage unavailable during SSR)
@@ -75,7 +77,7 @@ export default function Dashboard() {
       setNotifications(loadNotifications());
       setReadTs(getReadTs());
       prevSnapshotRef.current = loadSnapshot();
-      warmSnosRef.current = loadWarmSnos(); // warm SNO registry — survives snapshot resets
+      maxWarmSnoRef.current = loadMaxWarmSno();
     } catch { /* ignore */ }
   }, []);
 
@@ -142,27 +144,68 @@ export default function Dashboard() {
   // Detect changes between successive data fetches and emit notifications
   useEffect(() => {
     if (!data) return;
+
     const snap = makeSnapshot(data);
-    const prev = prevSnapshotRef.current;
-    if (prev) {
-      // Pass the warm SNO registry so new-lead detection works even after a snapshot reset.
-      // Falls back to prev.warmFP when the registry is empty (first ever visit).
-      const prevWarmSnos = warmSnosRef.current.size > 0 ? warmSnosRef.current : undefined;
-      const newNotifs = diffSnapshots(prev, snap, data, prevWarmSnos);
-      if (newNotifs.length > 0) {
-        setNotifications(all => {
-          const trulyNew = deduplicateNotifs(newNotifs, all);
-          if (!trulyNew.length) return all;
-          const updated = [...all, ...trulyNew].slice(-200);
-          saveNotifications(updated);
-          return updated;
-        });
-      }
+    const leads = data.warm.leads || [];
+    const now = Date.now();
+
+    // ---- New warm lead detection via max-SNO tracking ----
+    // This is independent of the snapshot so it works across resets, version bumps, hot reloads.
+    const prevMaxSno = maxWarmSnoRef.current;
+    const maxSno = leads.reduce((m, l) => {
+      const n = parseInt(l.sno || '0', 10);
+      return isNaN(n) ? m : Math.max(m, n);
+    }, 0);
+
+    const newWarmLeads = leads.filter(l => {
+      const n = parseInt(l.sno || '0', 10);
+      if (isNaN(n) || n <= 0) return false;
+      if (prevMaxSno > 0) return n > prevMaxSno;
+      // First load (prevMaxSno=0): retroactively detect leads added in the last 48 hours.
+      // Catches leads that were added before this feature was deployed.
+      if (!l.date) return false;
+      const ageH = (now - new Date(l.date + 'T00:00:00').getTime()) / 3600000;
+      return ageH <= 48;
+    });
+
+    maxWarmSnoRef.current = maxSno;
+    saveMaxWarmSno(maxSno);
+
+    const warmNewNotifs: Notification[] = [];
+    if (newWarmLeads.length > 0) {
+      const snos = newWarmLeads.map(l => l.sno).filter(Boolean) as string[];
+      const names = newWarmLeads.map(l => l.name || l.business || `S.No. ${l.sno}`).filter(Boolean);
+      const display = names.length === 1
+        ? names[0]
+        : names.length <= 3
+          ? names.join(', ')
+          : `${names.slice(0, 3).join(', ')} +${names.length - 3} more`;
+      warmNewNotifs.push({
+        id: `${now}-001`,
+        ts: now,
+        type: 'new_lead',
+        pipeline: 'warm',
+        snos,
+        title: snos.length === 1 ? `New Lead Added: ${display}` : `${snos.length} New Leads Added`,
+        body: display,
+      });
     }
-    // Keep the warm SNO registry up to date — this is what persists across snapshot resets.
-    const currentSnos = (data.warm.leads || []).map(l => l.sno).filter(Boolean) as string[];
-    warmSnosRef.current = new Set(currentSnos);
-    saveWarmSnos(currentSnos);
+
+    // ---- Snapshot diff for all other changes (status, replied, opened, cold leads, etc.) ----
+    const prev = prevSnapshotRef.current;
+    const diffNotifs = prev ? diffSnapshots(prev, snap, data) : [];
+
+    const allNew = [...warmNewNotifs, ...diffNotifs];
+    if (allNew.length > 0) {
+      setNotifications(all => {
+        const trulyNew = deduplicateNotifs(allNew, all);
+        if (!trulyNew.length) return all;
+        const updated = [...all, ...trulyNew].slice(-200);
+        saveNotifications(updated);
+        return updated;
+      });
+    }
+
     saveSnapshot(snap);
     prevSnapshotRef.current = snap;
   }, [data]);
