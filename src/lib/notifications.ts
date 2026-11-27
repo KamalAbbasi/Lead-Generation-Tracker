@@ -48,22 +48,27 @@ const NOTIF_KEY = 'er-notifications';
 const READ_KEY = 'er-notif-read';
 const MAX_STORED = 200;
 const SNAP_KEY = 'er-snap';
+// Increment whenever WarmLeadFP / ColdLeadFP shape changes.
+// A version mismatch causes loadSnapshot to return null so the stale
+// baseline is discarded and no bulk false-positives fire on reload.
+const SNAP_VERSION = 2;
 // Same event is suppressed if it already fired within this window (prevents repeated 15s-poll noise)
 const DEDUP_WINDOW = 1_800_000; // 30 minutes
 
 export function saveSnapshot(snap: DataSnapshot): void {
   try {
-    localStorage.setItem(SNAP_KEY, JSON.stringify({ snap, ts: Date.now() }));
+    localStorage.setItem(SNAP_KEY, JSON.stringify({ snap, ts: Date.now(), v: SNAP_VERSION }));
   } catch { /* storage may be unavailable */ }
 }
 
 export function loadSnapshot(): DataSnapshot | null {
-  // No TTL — always use the last saved baseline so changes since last visit are detected
   try {
     const raw = localStorage.getItem(SNAP_KEY);
     if (!raw) return null;
-    const { snap } = JSON.parse(raw);
-    return snap as DataSnapshot;
+    const parsed = JSON.parse(raw);
+    // Reject snapshots from an older schema — prevents bulk false-positives after deployments
+    if (!parsed.v || parsed.v < SNAP_VERSION) return null;
+    return parsed.snap as DataSnapshot;
   } catch { return null; }
 }
 
@@ -207,18 +212,27 @@ export function diffSnapshots(
   const id = () => `${now}-${(seq++).toString().padStart(3, '0')}`;
 
   // ---- WARM LEADS ----
+  // Name lookup so notifications show the person's name, not just S.No.
+  const warmNameBySno: Record<string, string> = {};
+  for (const l of data.warm.leads) {
+    if (l.sno) warmNameBySno[l.sno] = l.name || l.business || `S. No. ${l.sno}`;
+  }
+
+  const warmNames = (snos: string[]) => {
+    const names = snos.map(s => warmNameBySno[s] || `S. No. ${s}`);
+    if (names.length === 1) return names[0];
+    if (names.length <= 3) return names.join(', ');
+    return `${names.slice(0, 3).join(', ')} +${names.length - 3} more`;
+  };
+
   const newWarm = data.warm.leads.filter(l => l.sno && !prev.warmFP[l.sno]);
   if (newWarm.length > 0) {
     const snos = newWarm.map(l => l.sno).filter(Boolean) as string[];
-    const t = formatSnoList(snos);
+    const display = warmNames(snos);
     notifs.push({
       id: id(), ts: now, type: 'new_lead', pipeline: 'warm', snos,
-      title: snos.length === 1
-        ? `New Lead Added: S. No. ${snos[0]}`
-        : `${snos.length} New Leads Added: S. No. ${t}`,
-      body: snos.length === 1
-        ? `Warm lead S. No. ${snos[0]} added to Master Sheet`
-        : `S. No. ${t}`,
+      title: snos.length === 1 ? `New Lead Added: ${display}` : `${snos.length} New Leads Added`,
+      body: display,
     });
   }
 
@@ -257,13 +271,11 @@ export function diffSnapshots(
 
   const pushWarm = (snos: string[], type: NotifType, verb: string) => {
     if (!snos.length) return;
-    const t = formatSnoList(snos);
+    const display = warmNames(snos);
     notifs.push({
       id: id(), ts: now, type, pipeline: 'warm', snos,
-      title: snos.length === 1
-        ? `S. No. ${snos[0]}: ${verb}`
-        : `${snos.length} leads — ${verb}: S. No. ${t}`,
-      body: `S. No. ${t}`,
+      title: snos.length === 1 ? `${display}: ${verb}` : `${snos.length} leads — ${verb}`,
+      body: display,
     });
   };
   pushWarm(warmReplied, 'reply', 'has replied');
@@ -273,14 +285,12 @@ export function diffSnapshots(
   pushWarm(warmUpdated, 'change', 'lead updated');
 
   for (const [status, snos] of Object.entries(statusChanged)) {
-    const t = formatSnoList(snos);
+    const display = warmNames(snos);
     const isInt = status === 'Interested';
     notifs.push({
       id: id(), ts: now, type: isInt ? 'interested' : 'change', pipeline: 'warm', snos,
-      title: snos.length === 1
-        ? `S. No. ${snos[0]}: status → ${status}`
-        : `${snos.length} leads → ${status}: S. No. ${t}`,
-      body: `S. No. ${t}`,
+      title: snos.length === 1 ? `${display}: status → ${status}` : `${snos.length} leads → ${status}`,
+      body: display,
     });
   }
 
