@@ -56,7 +56,15 @@ export default function Dashboard() {
   const lastFetch = useRef<number>(0);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [readTs, setReadTs] = useState(0);
-  const unreadCount = useMemo(() => notifications.filter(n => n.ts > readTs).length, [notifications, readTs]);
+  // Only show notifications for the active pipeline (warm or cold)
+  const pipeNotifications = useMemo(
+    () => notifications.filter(n => n.pipeline === pipe),
+    [notifications, pipe],
+  );
+  const unreadCount = useMemo(
+    () => pipeNotifications.filter(n => n.ts > readTs).length,
+    [pipeNotifications, readTs],
+  );
   const prevSnapshotRef = useRef<DataSnapshot | null>(null);
   const warmSnosRef = useRef<Set<string>>(new Set());
   const [highlightSnos, setHighlightSnos] = useState<string[]>([]);
@@ -347,10 +355,11 @@ export default function Dashboard() {
             {theme === 'dark' ? <IcSun /> : <IcMoon />}
           </button>
           <NotificationBell
-            notifications={notifications}
+            notifications={pipeNotifications}
             unreadCount={unreadCount}
             onMarkRead={handleMarkRead}
             onNotifClick={handleNotifClick}
+            pipeline={pipe}
           />
         </div>
 

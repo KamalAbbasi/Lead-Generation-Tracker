@@ -1,5 +1,6 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { loadNotifications, markRead, formatAbsTime, type Notification } from '@/lib/notifications';
 import { LogoMark } from '@/components/Logo';
 import { IcBell } from '@/components/icons';
@@ -36,20 +37,23 @@ function groupByDate(notifs: Notification[]) {
     .sort((a, b) => b.items[0].ts - a.items[0].ts);
 }
 
-export default function NotificationsPage() {
+function NotificationsContent() {
+  const searchParams = useSearchParams();
+  const pipeline = searchParams.get('pipeline') as 'warm' | 'cold' | null;
   const [groups, setGroups] = useState<Array<{ date: string; items: Notification[] }>>([]);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    // Allow the page body to scroll
     document.body.style.overflow = 'auto';
-    // Load and group notifications, mark all read
     const all = loadNotifications();
-    setGroups(groupByDate([...all].reverse()));
+    const filtered = pipeline ? all.filter(n => n.pipeline === pipeline) : all;
+    setGroups(groupByDate([...filtered].reverse()));
     markRead();
     setMounted(true);
     return () => { document.body.style.overflow = ''; };
-  }, []);
+  }, [pipeline]);
+
+  const pipelineLabel = pipeline === 'warm' ? 'Warm Leads' : pipeline === 'cold' ? 'Cold Leads' : null;
 
   return (
     <div className="notif-page">
@@ -57,7 +61,12 @@ export default function NotificationsPage() {
         <a href="/" className="notif-back-btn">&#8592; Dashboard</a>
         <div className="notif-page-brand">
           <LogoMark size={28} />
-          <span className="notif-page-title">Notifications</span>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+            <span className="notif-page-title">Notifications</span>
+            {pipelineLabel && (
+              <span style={{ fontSize: 11, color: 'var(--text-3)', fontWeight: 500 }}>{pipelineLabel} only</span>
+            )}
+          </div>
         </div>
         <div />
       </div>
@@ -70,8 +79,9 @@ export default function NotificationsPage() {
             </div>
             <div className="notif-page-empty-text">No notifications yet</div>
             <div className="notif-page-empty-sub">
-              Changes detected in your Google Sheets — new leads, replies, opens,
-              follow-ups, and status changes — will appear here automatically.
+              {pipelineLabel
+                ? `No ${pipelineLabel} notifications yet. Changes detected in your Google Sheets will appear here.`
+                : 'Changes detected in your Google Sheets — new leads, replies, opens, follow-ups, and status changes — will appear here automatically.'}
             </div>
           </div>
         ) : (
@@ -115,5 +125,13 @@ export default function NotificationsPage() {
         )}
       </div>
     </div>
+  );
+}
+
+export default function NotificationsPage() {
+  return (
+    <Suspense>
+      <NotificationsContent />
+    </Suspense>
   );
 }

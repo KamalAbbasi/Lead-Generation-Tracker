@@ -10,6 +10,7 @@ interface Props {
   unreadCount: number;
   onMarkRead: () => void;
   onNotifClick?: (notif: Notification) => void;
+  pipeline: 'warm' | 'cold';
 }
 
 const TYPE_COLOR: Record<string, string> = {
@@ -21,7 +22,7 @@ const TYPE_COLOR: Record<string, string> = {
   change: 'var(--text-3)',
 };
 
-export function NotificationBell({ notifications, unreadCount, onMarkRead, onNotifClick }: Props) {
+export function NotificationBell({ notifications, unreadCount, onMarkRead, onNotifClick, pipeline }: Props) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -43,7 +44,7 @@ export function NotificationBell({ notifications, unreadCount, onMarkRead, onNot
     setOpen(false);
     markRead();
     onMarkRead();
-    router.push('/notifications');
+    router.push(`/notifications?pipeline=${pipeline}`);
   };
 
   const handleClick = () => {
