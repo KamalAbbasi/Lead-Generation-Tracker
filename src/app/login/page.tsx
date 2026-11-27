@@ -57,7 +57,7 @@ export default function LoginPage() {
       <form className="auth-card" onSubmit={submit}>
         <LogoMark size={76} className="auth-mark" />
         <div className="auth-brand">East River</div>
-        <div className="auth-title">Leads Outreach</div>
+        <div className="auth-title">Lead Pulse</div>
         <div className="auth-desc">Sign in to access the dashboard</div>
 
         <label className="auth-field">
@@ -89,7 +89,7 @@ export default function LoginPage() {
         <div className="auth-foot">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/eastriver-logo.png" alt="East River" className="auth-foot-logo" />
-          <div className="auth-foot-text">Leads Outreach · team access only</div>
+          <div className="auth-foot-text">Lead Pulse · team access only</div>
         </div>
       </form>
     </div>

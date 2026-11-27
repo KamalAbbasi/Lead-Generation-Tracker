@@ -169,46 +169,57 @@ export default function Dashboard() {
     const leads = data.warm.leads || [];
     const now = Date.now();
 
-    // ---- New warm lead detection via max-SNO tracking ----
-    // This is independent of the snapshot so it works across resets, version bumps, hot reloads.
+    // ---- New warm lead detection ----
+    // Primary path: SNO-based (precise, works when "S. No." column is filled).
+    // Fallback path: total-count comparison (always works, no S.No. required).
     const prevMaxSno = maxWarmSnoRef.current;
     const maxSno = leads.reduce((m, l) => {
       const n = parseInt(l.sno || '0', 10);
       return isNaN(n) ? m : Math.max(m, n);
     }, 0);
-
-    const newWarmLeads = leads.filter(l => {
-      const n = parseInt(l.sno || '0', 10);
-      if (isNaN(n) || n <= 0) return false;
-      if (prevMaxSno > 0) return n > prevMaxSno;
-      // First load (prevMaxSno=0): retroactively detect leads added in the last 48 hours.
-      // Catches leads that were added before this feature was deployed.
-      if (!l.date) return false;
-      const ageH = (now - new Date(l.date + 'T00:00:00').getTime()) / 3600000;
-      return ageH <= 48;
-    });
-
-    maxWarmSnoRef.current = maxSno;
-    saveMaxWarmSno(maxSno);
+    const hasNumericSnos = maxSno > 0;
 
     const warmNewNotifs: Notification[] = [];
-    if (newWarmLeads.length > 0) {
-      const snos = newWarmLeads.map(l => l.sno).filter(Boolean) as string[];
-      const names = newWarmLeads.map(l => l.name || l.business || `S.No. ${l.sno}`).filter(Boolean);
-      const display = names.length === 1
-        ? names[0]
-        : names.length <= 3
-          ? names.join(', ')
-          : `${names.slice(0, 3).join(', ')} +${names.length - 3} more`;
-      warmNewNotifs.push({
-        id: `${now}-001`,
-        ts: now,
-        type: 'new_lead',
-        pipeline: 'warm',
-        snos,
-        title: snos.length === 1 ? `New Lead Added: ${display}` : `${snos.length} New Leads Added`,
-        body: display,
+
+    if (hasNumericSnos) {
+      // SNO path — detects individual new leads by serial number
+      const newWarmLeads = leads.filter(l => {
+        const n = parseInt(l.sno || '0', 10);
+        if (isNaN(n) || n <= 0) return false;
+        if (prevMaxSno > 0) return n > prevMaxSno;
+        // First load: retroactively flag leads added in the last 48 hours
+        if (!l.date) return false;
+        const ageH = (now - new Date(l.date + 'T00:00:00').getTime()) / 3600000;
+        return ageH <= 48;
       });
+      if (newWarmLeads.length > 0) {
+        const snos = newWarmLeads.map(l => l.sno).filter(Boolean) as string[];
+        const names = newWarmLeads.map(l => l.name || l.business || (l.sno ? `S.No. ${l.sno}` : 'New lead')).filter(Boolean);
+        const display = names.length === 1 ? names[0]
+          : names.length <= 3 ? names.join(', ')
+          : `${names.slice(0, 3).join(', ')} +${names.length - 3} more`;
+        warmNewNotifs.push({
+          id: `${now}-001`, ts: now, type: 'new_lead', pipeline: 'warm', snos,
+          title: snos.length === 1 ? `New Lead Added: ${display}` : `${snos.length} New Leads Added`,
+          body: display,
+        });
+      }
+      maxWarmSnoRef.current = maxSno;
+      saveMaxWarmSno(maxSno);
+    } else {
+      // Count fallback — fires when leads have no numeric S.No. values
+      const prevTotal = prevSnapshotRef.current?.warmLeads ?? 0;
+      if (prevTotal > 0 && leads.length > prevTotal) {
+        const diff = leads.length - prevTotal;
+        const newLeads = leads.slice(-diff);
+        const names = newLeads.map(l => l.name || l.business).filter(Boolean).slice(0, 3);
+        const display = names.length ? names.join(', ') : `${diff} new lead${diff > 1 ? 's' : ''}`;
+        warmNewNotifs.push({
+          id: `${now}-001`, ts: now, type: 'new_lead', pipeline: 'warm', snos: [],
+          title: diff === 1 ? `New Lead Added: ${display}` : `${diff} New Leads Added`,
+          body: display,
+        });
+      }
     }
 
     // ---- Snapshot diff for all other changes (status, replied, opened, cold leads, etc.) ----
@@ -278,7 +289,7 @@ export default function Dashboard() {
         <div className="splash">
           <LogoMark size={62} className="splash-mark" />
           <div className="splash-name">East River</div>
-          <div className="splash-sub">Leads Outreach</div>
+          <div className="splash-sub">Lead Pulse</div>
           <div className="splash-status">
             {err ? <span className="splash-err">Couldn&rsquo;t reach the sheet — {err}</span>
                  : <><span className="dots"><i /><i /><i /></span> Connecting to your live Google Sheet…</>}
@@ -315,7 +326,7 @@ export default function Dashboard() {
       <aside className="sidebar">
         <div className="brand">
           <LogoMark size={38} />
-          <div><div className="brand-name">Leads Outreach</div><div className="brand-sub">East River</div></div>
+          <div><div className="brand-name">Lead Pulse</div><div className="brand-sub">East River</div></div>
         </div>
 
         {/* pipeline mode switch — hidden when user lacks access to a pipeline */}

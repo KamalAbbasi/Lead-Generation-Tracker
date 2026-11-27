@@ -1,5 +1,5 @@
 // User store — JSON file backed, server-side only.
-// File lives at <project-root>/data/users.json (never served by Next.js).
+// On Vercel/serverless the cwd is read-only; writes go to /tmp instead.
 import fs from 'fs';
 import path from 'path';
 import bcrypt from 'bcryptjs';
@@ -65,12 +65,22 @@ export interface UpdateUserInput {
 
 // ---- Storage ----
 
-const DATA_DIR = path.join(process.cwd(), 'data');
+// Vercel and other serverless platforms set VERCEL=1 and have a read-only cwd.
+// We write to /tmp in those environments.
+const DATA_DIR = process.env.VERCEL
+  ? '/tmp/er-data'
+  : path.join(process.cwd(), 'data');
 const DATA_FILE = path.join(DATA_DIR, 'users.json');
 
 interface Store { version: number; nextId: number; users: User[] }
 
+// In-memory fallback: when the filesystem is completely unavailable we keep
+// the store in RAM for the lifetime of this Lambda instance so the admin
+// user stays accessible after bootstrapping even if writes fail.
+let memStore: Store | null = null;
+
 function readStore(): Store {
+  if (memStore) return JSON.parse(JSON.stringify(memStore)) as Store;
   try {
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
     if (!fs.existsSync(DATA_FILE)) return { version: 1, nextId: 1, users: [] };
@@ -81,8 +91,15 @@ function readStore(): Store {
 }
 
 function writeStore(store: Store): void {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 2), 'utf-8');
+  try {
+    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 2), 'utf-8');
+    memStore = null; // file is authoritative — clear the RAM copy
+  } catch (e) {
+    // Filesystem unavailable (e.g. read-only cwd without /tmp) — keep in RAM
+    console.error('[users] writeStore failed, using in-memory store:', e);
+    memStore = JSON.parse(JSON.stringify(store)) as Store;
+  }
 }
 
 // ---- Admin bootstrap ----

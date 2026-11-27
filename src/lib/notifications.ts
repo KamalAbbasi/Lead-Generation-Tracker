@@ -189,11 +189,18 @@ function coldHash(l: Lead): string {
   return [l.name, l.company, l.stage, l.emailStage, l.liStage, String(l.followupCount)].join('§');
 }
 
+// Stable key for a warm lead: prefer sno, fall back to email, then name§business.
+// Must match the key used in diffSnapshots.
+function warmKey(l: { sno: string; email: string; name: string; business: string }): string {
+  return l.sno || l.email || [l.name, l.business].filter(Boolean).join('§');
+}
+
 export function makeSnapshot(d: DashboardData): DataSnapshot {
   const warmFP: Record<string, WarmLeadFP> = {};
   for (const l of d.warm.leads) {
-    if (!l.sno) continue;
-    warmFP[l.sno] = {
+    const key = warmKey(l);
+    if (!key) continue;
+    warmFP[key] = {
       replied: l.replied,
       opened: l.opened,
       emailSent: l.emailSent,
@@ -241,10 +248,11 @@ export function diffSnapshots(
   const id = () => `${now}-${(seq++).toString().padStart(3, '0')}`;
 
   // ---- WARM LEADS ----
-  // Name lookup so notifications show the person's name, not just S.No.
+  // Name lookup keyed by warmKey() so notifications show the person's name.
   const warmNameBySno: Record<string, string> = {};
   for (const l of data.warm.leads) {
-    if (l.sno) warmNameBySno[l.sno] = l.name || l.business || `S. No. ${l.sno}`;
+    const key = warmKey(l);
+    if (key) warmNameBySno[key] = l.name || l.business || (l.sno ? `S. No. ${l.sno}` : key);
   }
 
   const warmNames = (snos: string[]) => {
@@ -265,16 +273,19 @@ export function diffSnapshots(
   const statusChanged: Record<string, string[]> = {};
 
   for (const l of data.warm.leads) {
-    if (!l.sno || !prev.warmFP[l.sno]) continue;
-    const fp = prev.warmFP[l.sno];
+    const key = warmKey(l);
+    if (!key || !prev.warmFP[key]) continue;
+    const fp = prev.warmFP[key];
+    // Use sno for display/highlight; fall back to email or composite key
+    const ref = l.sno || key;
     // All conditions are independent — multiple changes on the same lead each fire
-    if (!fp.replied && l.replied) warmReplied.push(l.sno);
-    if (!fp.opened && l.opened) warmOpened.push(l.sno);
-    if (!fp.followup && l.followup) warmFollowup.push(l.sno);
-    if (!fp.connected && l.connected) warmConnected.push(l.sno);
+    if (!fp.replied && l.replied) warmReplied.push(ref);
+    if (!fp.opened && l.opened) warmOpened.push(ref);
+    if (!fp.followup && l.followup) warmFollowup.push(ref);
+    if (!fp.connected && l.connected) warmConnected.push(ref);
     if (fp.leadStatus !== l.leadStatus && l.leadStatus) {
       const norm = l.leadStatus === 'Intrested' ? 'Interested' : l.leadStatus;
-      (statusChanged[norm] = statusChanged[norm] || []).push(l.sno);
+      (statusChanged[norm] = statusChanged[norm] || []).push(ref);
     }
     // Catch-all: any other field change (name, email, phone, country, service, qualification, date)
     // Only fires if none of the specific conditions above already fired for this lead
@@ -282,10 +293,10 @@ export function diffSnapshots(
       const currH = warmHash(l);
       if (fp.contentHash !== currH) {
         const alreadyCaptured =
-          warmReplied.includes(l.sno) || warmOpened.includes(l.sno) ||
-          warmFollowup.includes(l.sno) || warmConnected.includes(l.sno) ||
-          Object.values(statusChanged).some(snos => snos.includes(l.sno));
-        if (!alreadyCaptured) warmUpdated.push(l.sno);
+          warmReplied.includes(ref) || warmOpened.includes(ref) ||
+          warmFollowup.includes(ref) || warmConnected.includes(ref) ||
+          Object.values(statusChanged).some(snos => snos.includes(ref));
+        if (!alreadyCaptured) warmUpdated.push(ref);
       }
     }
   }

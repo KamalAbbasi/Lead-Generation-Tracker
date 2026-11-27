@@ -103,6 +103,7 @@ export default function UserProfile() {
   return (
     <div className="up-wrap">
       <div className="up-header">
+        <a href="/" className="notif-back-btn">&#8592; Dashboard</a>
         <h1 className="up-title">My Profile</h1>
         <p className="up-subtitle">Manage your account details</p>
       </div>

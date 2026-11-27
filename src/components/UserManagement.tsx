@@ -169,6 +169,7 @@ export default function UserManagement() {
   return (
     <div className="um-wrap">
       <div className="um-header">
+        <a href="/" className="notif-back-btn" style={{ alignSelf: 'flex-start' }}>&#8592; Dashboard</a>
         <div>
           <h1 className="um-title">User Management</h1>
           <p className="um-subtitle">Manage dashboard access and permissions</p>

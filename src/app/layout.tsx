@@ -12,7 +12,7 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "East River · Leads Outreach",
+  title: "East River · Lead Pulse",
   description:
     "Live lead-outreach analytics — Email + LinkedIn, straight from the source sheet.",
 };
