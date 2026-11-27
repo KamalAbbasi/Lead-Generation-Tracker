@@ -39,3 +39,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# user database (server-side only, never committed)
+/data/
+
+# uploaded profile photos
+/public/uploads/

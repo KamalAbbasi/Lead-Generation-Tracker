@@ -7,7 +7,7 @@ import { WarmOverview, WarmSources, WarmOutreach, WarmOutcomes } from './WarmVie
 import { WarmLeadsView } from './WarmLeadsView';
 import { RangePicker } from './RangePicker';
 import type { DateRange } from '@/lib/format';
-import { IcGrid, IcMail, IcLinkedin, IcTrend, IcRows, IcCompare, IcSun, IcMoon, IcDatabase, IcMapPin, IcChevronRight, IcLogout, IcSend, IcChart, IcSnow, IcFlame, IcSidebar, IcRefresh } from './icons';
+import { IcGrid, IcMail, IcLinkedin, IcTrend, IcRows, IcCompare, IcSun, IcMoon, IcDatabase, IcMapPin, IcChevronRight, IcLogout, IcSend, IcChart, IcSnow, IcFlame, IcSidebar, IcRefresh, IcUsers, IcLock } from './icons';
 import { LogoMark } from './Logo';
 import { NotificationBell } from './NotificationBell';
 import type { Notification, DataSnapshot } from '@/lib/notifications';
@@ -39,12 +39,19 @@ const WARM_TITLE: Record<WarmNav, [string, string]> = {
   leads: ['Warm Leads', 'All warm leads · Master Sheet'],
 };
 
+interface CurrentUser {
+  id: number; username: string; firstName: string; lastName: string;
+  jobRole: string; isAdmin: boolean; permissions: string[]; photoPath: string | null;
+}
+
 export default function Dashboard() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [nav, setNav] = useState<Nav>('overview');
   const [warmNav, setWarmNav] = useState<WarmNav>('overview');
   const [open, setOpen] = useState<Record<Scraper, boolean>>({ api: true, gmap: true });
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   // Warm is the landing pipeline — it opens on Warm Leads by default.
   const [pipe, setPipe] = useState<'cold' | 'warm'>('warm');
   const [range, setRange] = useState<DateRange>(null);
@@ -79,7 +86,20 @@ export default function Dashboard() {
       prevSnapshotRef.current = loadSnapshot();
       maxWarmSnoRef.current = loadMaxWarmSno();
     } catch { /* ignore */ }
+    // Load current user from API
+    fetch('/api/auth/me').then(r => r.ok ? r.json() : null).then(u => { if (u) setCurrentUser(u); }).catch(() => {});
   }, []);
+
+  // Close user menu when clicking outside
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const handler = (e: MouseEvent) => {
+      const wrap = document.querySelector('.user-menu-wrap');
+      if (wrap && !wrap.contains(e.target as Node)) setUserMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [userMenuOpen]);
 
   // Read er-hl on mount — set by notifications page when a notification is clicked
   useEffect(() => {
@@ -298,11 +318,25 @@ export default function Dashboard() {
           <div><div className="brand-name">Leads Outreach</div><div className="brand-sub">East River</div></div>
         </div>
 
-        {/* pipeline mode switch — swaps the whole sidebar + pages */}
-        <div className="pipe-switch">
-          <button className={`warm${pipe === 'warm' ? ' on' : ''}`} onClick={() => setPipe('warm')}><IcFlame /> Warm</button>
-          <button className={`cold${pipe === 'cold' ? ' on' : ''}`} onClick={() => setPipe('cold')}><IcSnow /> Cold</button>
-        </div>
+        {/* pipeline mode switch — hidden when user lacks access to a pipeline */}
+        {(() => {
+          const perms = currentUser?.permissions ?? ['warm', 'cold'];
+          const hasWarm = currentUser?.isAdmin || perms.includes('warm');
+          const hasCold = currentUser?.isAdmin || perms.includes('cold');
+          if (!hasWarm && !hasCold) return null;
+          if (hasWarm && hasCold) return (
+            <div className="pipe-switch">
+              <button className={`warm${pipe === 'warm' ? ' on' : ''}`} onClick={() => setPipe('warm')}><IcFlame /> Warm</button>
+              <button className={`cold${pipe === 'cold' ? ' on' : ''}`} onClick={() => setPipe('cold')}><IcSnow /> Cold</button>
+            </div>
+          );
+          return (
+            <div className="pipe-switch">
+              {hasWarm && <button className="warm on" style={{ width: '100%' }}><IcFlame /> Warm</button>}
+              {hasCold && <button className="cold on" style={{ width: '100%' }}><IcSnow /> Cold</button>}
+            </div>
+          );
+        })()}
 
         {pipe === 'cold' ? (
           <>
@@ -349,14 +383,44 @@ export default function Dashboard() {
         )}
 
         <div className="sidebar-foot">
-          <div className="user">
-            <div className="avatar">KU</div>
-            <div className="user-id">
-              <div className="user-name">Kamal Uddin</div>
-              <div className="user-mail">East River</div>
-            </div>
-            <button className="user-signout" onClick={signOut} title="Sign out" aria-label="Sign out">
-              <IcLogout />
+          <div className="user-menu-wrap">
+            {/* Dropdown panel — rendered above the trigger */}
+            {userMenuOpen && (
+              <div className="user-menu">
+                <a className="user-menu-item" href="/profile">
+                  <IcLock /> My Profile
+                </a>
+                {currentUser?.isAdmin && (
+                  <a className="user-menu-item" href="/admin/users">
+                    <IcUsers /> User Management
+                  </a>
+                )}
+                <button className="user-menu-item" onClick={toggleTheme}>
+                  {theme === 'dark' ? <IcSun /> : <IcMoon />}
+                  {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+                </button>
+                <div className="user-menu-sep" />
+                <button className="user-menu-item user-menu-item--danger" onClick={signOut}>
+                  <IcLogout /> Sign Out
+                </button>
+              </div>
+            )}
+
+            {/* Trigger row */}
+            <button
+              className={`user user-trigger${userMenuOpen ? ' open' : ''}`}
+              onClick={() => setUserMenuOpen(v => !v)}
+              aria-haspopup="true"
+              aria-expanded={userMenuOpen}
+            >
+              {currentUser?.photoPath
+                ? <img className="avatar" src={currentUser.photoPath} alt="" style={{ objectFit: 'cover' }} />
+                : <div className="avatar">{currentUser ? ((currentUser.firstName[0] ?? '') + (currentUser.lastName[0] ?? '')).toUpperCase() || '?' : 'KU'}</div>}
+              <div className="user-id">
+                <div className="user-name">{currentUser ? `${currentUser.firstName} ${currentUser.lastName}` : 'Kamal Uddin'}</div>
+                <div className="user-mail">{currentUser?.jobRole || 'East River'}</div>
+              </div>
+              <IcChevronRight className={`user-caret${userMenuOpen ? ' open' : ''}`} />
             </button>
           </div>
         </div>
@@ -393,9 +457,6 @@ export default function Dashboard() {
             aria-label="Refresh data now"
           >
             <IcRefresh />
-          </button>
-          <button className="icon-btn" onClick={toggleTheme} title="Toggle theme" aria-label="Toggle light or dark theme">
-            {theme === 'dark' ? <IcSun /> : <IcMoon />}
           </button>
           <NotificationBell
             notifications={pipeNotifications}

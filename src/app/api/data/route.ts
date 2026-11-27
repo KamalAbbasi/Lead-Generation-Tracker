@@ -18,7 +18,8 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
 export async function GET(req: Request) {
   // Defense in depth: require a valid session even if the proxy is bypassed.
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (!token || !(await verifySession(token))) {
+  const session = token ? await verifySession(token) : null;
+  if (!session) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   try {
@@ -36,6 +37,21 @@ export async function GET(req: Request) {
     }
     const data = await getData(range);
     cache.set(key, { data, ts: now });
+
+    // Permission filtering — admins see everything
+    const perms = Array.isArray(session.permissions) ? session.permissions : [];
+    if (!session.isAdmin && (!perms.includes('warm') || !perms.includes('cold'))) {
+      const filtered = { ...data };
+      if (!perms.includes('warm')) {
+        filtered.warm = { ...filtered.warm, leads: [], trend: [], bySource: [], byStatus: [], byQualification: [], byActiveChannel: [], byService: [], byCountry: [], byEmailOpen: [] };
+      }
+      if (!perms.includes('cold')) {
+        const empty = { ...data.scrapers.api, leads: [], trend: [] };
+        filtered.scrapers = { api: empty, gmap: { ...data.scrapers.gmap, leads: [], trend: [] } };
+      }
+      return NextResponse.json(filtered);
+    }
+
     return NextResponse.json(data);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

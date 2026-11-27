@@ -1,0 +1,90 @@
+import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
+import { verifySession, SESSION_COOKIE } from '@/lib/auth';
+import { getUserById, updateUser, deleteUser } from '@/lib/users';
+import type { UpdateUserInput } from '@/lib/users';
+
+export const dynamic = 'force-dynamic';
+
+type Ctx = { params: Promise<{ id: string }> };
+
+async function getSession() {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!token) return null;
+  return verifySession(token);
+}
+
+export async function GET(_req: Request, { params }: Ctx) {
+  const session = await getSession();
+  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const { id } = await params;
+  const uid = parseInt(id, 10);
+  if (isNaN(uid)) return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
+
+  // Users can view their own profile; admins can view anyone
+  if (!session.isAdmin && session.userId !== uid) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+
+  const user = getUserById(uid);
+  if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 });
+  return NextResponse.json(user);
+}
+
+export async function PUT(req: Request, { params }: Ctx) {
+  const session = await getSession();
+  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const { id } = await params;
+  const uid = parseInt(id, 10);
+  if (isNaN(uid)) return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
+
+  const isOwnProfile = session.userId === uid;
+  if (!session.isAdmin && !isOwnProfile) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+
+  const body = await req.json().catch(() => ({})) as UpdateUserInput & { password?: string };
+
+  // Regular users cannot change admin-only fields
+  if (!session.isAdmin) {
+    delete body.department;
+    delete body.permissions;
+    delete body.accessDuration;
+    delete body.accessStart;
+    delete body.accessEnd;
+    delete body.isAdmin;
+    delete body.isActive;
+  }
+
+  try {
+    const updated = await updateUser(uid, body);
+    return NextResponse.json(updated);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Update failed';
+    return NextResponse.json({ error: msg }, { status: 400 });
+  }
+}
+
+export async function DELETE(_req: Request, { params }: Ctx) {
+  const session = await getSession();
+  if (!session?.isAdmin) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+
+  const { id } = await params;
+  const uid = parseInt(id, 10);
+  if (isNaN(uid)) return NextResponse.json({ error: 'Invalid id' }, { status: 400 });
+
+  // Prevent self-deletion
+  if (session.userId === uid) {
+    return NextResponse.json({ error: 'You cannot delete your own account' }, { status: 400 });
+  }
+
+  try {
+    deleteUser(uid);
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : 'Delete failed';
+    return NextResponse.json({ error: msg }, { status: 400 });
+  }
+}
