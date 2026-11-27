@@ -1,5 +1,5 @@
 // Notification types, localStorage helpers, and change-detection logic.
-import type { DashboardData, Lead } from './types';
+import type { DashboardData, Lead, WarmLead } from './types';
 
 export type NotifType = 'new_lead' | 'reply' | 'opened' | 'followup' | 'interested' | 'change';
 
@@ -21,6 +21,7 @@ export interface WarmLeadFP {
   followup: boolean;
   leadStatus: string;
   active: string;
+  contentHash?: string; // detects any other field change (optional — old snapshots may lack it)
 }
 
 export interface ColdLeadFP {
@@ -31,6 +32,7 @@ export interface ColdLeadFP {
   rowNum: number;
   name: string;
   company: string;
+  contentHash?: string; // detects name/company changes (optional — old snapshots may lack it)
 }
 
 export interface DataSnapshot {
@@ -46,7 +48,8 @@ const NOTIF_KEY = 'er-notifications';
 const READ_KEY = 'er-notif-read';
 const MAX_STORED = 200;
 const SNAP_KEY = 'er-snap';
-const SNAP_TTL = 7_200_000; // 2 hours
+// Same event is suppressed if it already fired within this window (prevents repeated 15s-poll noise)
+const DEDUP_WINDOW = 1_800_000; // 30 minutes
 
 export function saveSnapshot(snap: DataSnapshot): void {
   try {
@@ -55,11 +58,11 @@ export function saveSnapshot(snap: DataSnapshot): void {
 }
 
 export function loadSnapshot(): DataSnapshot | null {
+  // No TTL — always use the last saved baseline so changes since last visit are detected
   try {
     const raw = localStorage.getItem(SNAP_KEY);
     if (!raw) return null;
-    const { snap, ts } = JSON.parse(raw);
-    if (Date.now() - ts > SNAP_TTL) return null;
+    const { snap } = JSON.parse(raw);
     return snap as DataSnapshot;
   } catch { return null; }
 }
@@ -86,6 +89,26 @@ export function getReadTs(): number {
 export function markRead(): void {
   try { localStorage.setItem(READ_KEY, String(Date.now())); }
   catch { /* ignore */ }
+}
+
+/**
+ * Remove notifications from newNotifs whose type+pipeline+snos key already appeared in
+ * `existing` within the last 30 minutes. Also deduplicates within newNotifs itself.
+ * This prevents the same event from inflating the unread counter on every 15-second poll.
+ */
+export function deduplicateNotifs(newNotifs: Notification[], existing: Notification[]): Notification[] {
+  const cutoff = Date.now() - DEDUP_WINDOW;
+  const seen = new Set(
+    existing
+      .filter(n => n.ts > cutoff)
+      .map(n => `${n.type}:${n.pipeline}:${(n.snos ?? []).slice().sort().join(',')}`)
+  );
+  return newNotifs.filter(n => {
+    const key = `${n.type}:${n.pipeline}:${(n.snos ?? []).slice().sort().join(',')}`;
+    if (seen.has(key)) return false;
+    seen.add(key); // also dedup within newNotifs itself
+    return true;
+  });
 }
 
 export function formatRelTime(ts: number): string {
@@ -123,6 +146,15 @@ export function formatSnoList(snos: string[]): string {
   return `${snos.slice(0, 5).join(', ')}… (+${snos.length - 5} more)`;
 }
 
+// Content hashes — deterministic string over the fields we want to track for "any change"
+function warmHash(l: WarmLead): string {
+  return [l.name, l.business, l.email, l.phone, l.country, l.service, l.source, l.qualification, l.date].join('§');
+}
+function coldHash(l: Lead): string {
+  // Only name + company — emailStage/liStage/followupCount are tracked by dedicated conditions
+  return [l.name, l.company].join('§');
+}
+
 export function makeSnapshot(d: DashboardData): DataSnapshot {
   const warmFP: Record<string, WarmLeadFP> = {};
   for (const l of d.warm.leads) {
@@ -135,6 +167,7 @@ export function makeSnapshot(d: DashboardData): DataSnapshot {
       followup: l.followup,
       leadStatus: l.leadStatus,
       active: l.active,
+      contentHash: warmHash(l),
     };
   }
   const apiFP: Record<string, ColdLeadFP> = {};
@@ -143,6 +176,7 @@ export function makeSnapshot(d: DashboardData): DataSnapshot {
     apiFP[l.email] = {
       stage: l.stage, emailStage: l.emailStage, liStage: l.liStage,
       followupCount: l.followupCount, rowNum: i + 1, name: l.name, company: l.company,
+      contentHash: coldHash(l),
     };
   });
   const gmapFP: Record<string, ColdLeadFP> = {};
@@ -151,6 +185,7 @@ export function makeSnapshot(d: DashboardData): DataSnapshot {
     gmapFP[l.email] = {
       stage: l.stage, emailStage: l.emailStage, liStage: l.liStage,
       followupCount: l.followupCount, rowNum: i + 1, name: l.name, company: l.company,
+      contentHash: coldHash(l),
     };
   });
   return {
@@ -191,22 +226,32 @@ export function diffSnapshots(
   const warmOpened: string[] = [];
   const warmFollowup: string[] = [];
   const warmConnected: string[] = [];
+  const warmUpdated: string[] = [];
   const statusChanged: Record<string, string[]> = {};
 
   for (const l of data.warm.leads) {
     if (!l.sno || !prev.warmFP[l.sno]) continue;
     const fp = prev.warmFP[l.sno];
-    if (!fp.replied && l.replied) {
-      warmReplied.push(l.sno);
-    } else if (!fp.opened && l.opened) {
-      warmOpened.push(l.sno);
-    } else if (!fp.followup && l.followup) {
-      warmFollowup.push(l.sno);
-    } else if (!fp.connected && l.connected) {
-      warmConnected.push(l.sno);
-    } else if (fp.leadStatus !== l.leadStatus && l.leadStatus) {
+    // All conditions are independent — multiple changes on the same lead each fire
+    if (!fp.replied && l.replied) warmReplied.push(l.sno);
+    if (!fp.opened && l.opened) warmOpened.push(l.sno);
+    if (!fp.followup && l.followup) warmFollowup.push(l.sno);
+    if (!fp.connected && l.connected) warmConnected.push(l.sno);
+    if (fp.leadStatus !== l.leadStatus && l.leadStatus) {
       const norm = l.leadStatus === 'Intrested' ? 'Interested' : l.leadStatus;
       (statusChanged[norm] = statusChanged[norm] || []).push(l.sno);
+    }
+    // Catch-all: any other field change (name, email, phone, country, service, qualification, date)
+    // Only fires if none of the specific conditions above already fired for this lead
+    if (fp.contentHash !== undefined) {
+      const currH = warmHash(l);
+      if (fp.contentHash !== currH) {
+        const alreadyCaptured =
+          warmReplied.includes(l.sno) || warmOpened.includes(l.sno) ||
+          warmFollowup.includes(l.sno) || warmConnected.includes(l.sno) ||
+          Object.values(statusChanged).some(snos => snos.includes(l.sno));
+        if (!alreadyCaptured) warmUpdated.push(l.sno);
+      }
     }
   }
 
@@ -225,6 +270,7 @@ export function diffSnapshots(
   pushWarm(warmOpened, 'opened', 'opened the email');
   pushWarm(warmFollowup, 'followup', 'follow-up sent');
   pushWarm(warmConnected, 'change', 'LinkedIn connected');
+  pushWarm(warmUpdated, 'change', 'lead updated');
 
   for (const [status, snos] of Object.entries(statusChanged)) {
     const t = formatSnoList(snos);
@@ -260,15 +306,29 @@ export function diffSnapshots(
     const opened: { name: string; email: string }[] = [];
     const fu: { name: string; email: string }[] = [];
     const accepted: { name: string; email: string }[] = [];
+    const updated: { name: string; email: string }[] = [];
 
     for (const l of leads) {
       if (!l.email || !prevFP[l.email]) continue;
       const fp = prevFP[l.email];
       const nm = l.name || l.company || l.email;
+      // Email stage — independent conditions (not else-if)
       if (fp.emailStage !== 'Replied' && l.emailStage === 'Replied') replied.push({ name: nm, email: l.email });
-      else if (fp.emailStage !== 'Opened' && l.emailStage === 'Opened') opened.push({ name: nm, email: l.email });
+      if (fp.emailStage !== 'Opened' && l.emailStage === 'Opened') opened.push({ name: nm, email: l.email });
+      // LinkedIn
       if (fp.liStage !== 'Accepted' && l.liStage === 'Accepted') accepted.push({ name: nm, email: l.email });
+      // Follow-up count — explicit Number() coercion guards against sheet type variance
       if (Number(fp.followupCount) < Number(l.followupCount)) fu.push({ name: nm, email: l.email });
+      // Catch-all: name or company change not covered above
+      if (fp.contentHash !== undefined) {
+        const currH = coldHash(l);
+        if (fp.contentHash !== currH) {
+          const alreadyCaptured =
+            replied.some(r => r.email === l.email) || opened.some(o => o.email === l.email) ||
+            accepted.some(a => a.email === l.email) || fu.some(f => f.email === l.email);
+          if (!alreadyCaptured) updated.push({ name: nm, email: l.email });
+        }
+      }
     }
 
     const pushCold = (items: { name: string; email: string }[], type: NotifType, verb: string) => {
@@ -290,6 +350,7 @@ export function diffSnapshots(
     pushCold(opened, 'opened', 'emails opened');
     pushCold(accepted, 'change', 'LinkedIn accepted');
     pushCold(fu, 'followup', 'follow-ups sent');
+    pushCold(updated, 'change', 'lead updated');
   };
 
   diffCold('api', prev.apiFP, data.scrapers.api.leads);

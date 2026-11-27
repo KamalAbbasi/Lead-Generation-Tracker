@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import type { DashboardData } from '@/lib/types';
 import { OverviewView, EmailView, LinkedinView, FollowupsView, CompareView } from './views';
 import { LeadsView } from './LeadsView';
@@ -12,7 +12,7 @@ import { IcGrid, IcMail, IcLinkedin, IcTrend, IcRows, IcCompare, IcSun, IcMoon, 
 import { LogoMark } from './Logo';
 import { NotificationBell } from './NotificationBell';
 import type { Notification, DataSnapshot } from '@/lib/notifications';
-import { loadNotifications, saveNotifications, getReadTs, markRead, makeSnapshot, diffSnapshots, saveSnapshot, loadSnapshot } from '@/lib/notifications';
+import { loadNotifications, saveNotifications, getReadTs, markRead, makeSnapshot, diffSnapshots, saveSnapshot, loadSnapshot, deduplicateNotifs } from '@/lib/notifications';
 
 type Scraper = 'api' | 'gmap';
 type SubView = 'email' | 'linkedin' | 'followups';
@@ -58,17 +58,16 @@ export default function Dashboard() {
   const [ago, setAgo] = useState(0);
   const lastFetch = useRef<number>(0);
   const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [readTs, setReadTs] = useState(0);
+  const unreadCount = useMemo(() => notifications.filter(n => n.ts > readTs).length, [notifications, readTs]);
   const prevSnapshotRef = useRef<DataSnapshot | null>(null);
   const [highlightSnos, setHighlightSnos] = useState<string[]>([]);
   const [highlightPipe, setHighlightPipe] = useState<'cold' | 'warm'>('warm');
   // Load persisted notifications after mount (localStorage unavailable during SSR)
   useEffect(() => {
     try {
-      const all = loadNotifications();
-      const readTs = getReadTs();
-      setNotifications(all);
-      setUnreadCount(all.filter(n => n.ts > readTs).length);
+      setNotifications(loadNotifications());
+      setReadTs(getReadTs());
       prevSnapshotRef.current = loadSnapshot();
     } catch { /* ignore */ }
   }, []);
@@ -142,11 +141,13 @@ export default function Dashboard() {
       const newNotifs = diffSnapshots(prev, snap, data);
       if (newNotifs.length > 0) {
         setNotifications(all => {
-          const updated = [...all, ...newNotifs].slice(-200);
+          // Suppress any event whose type+pipeline+snos key already fired in the last 30 min
+          const trulyNew = deduplicateNotifs(newNotifs, all);
+          if (!trulyNew.length) return all;
+          const updated = [...all, ...trulyNew].slice(-200);
           saveNotifications(updated);
           return updated;
         });
-        setUnreadCount(c => c + newNotifs.length);
       }
     }
     saveSnapshot(snap);
@@ -155,7 +156,7 @@ export default function Dashboard() {
 
   const handleMarkRead = useCallback(() => {
     markRead();
-    setUnreadCount(0);
+    setReadTs(Date.now());
   }, []);
 
   const handleNotifClick = useCallback((notif: Notification) => {
