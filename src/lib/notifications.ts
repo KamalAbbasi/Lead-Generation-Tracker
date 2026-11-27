@@ -48,10 +48,13 @@ const NOTIF_KEY = 'er-notifications';
 const READ_KEY = 'er-notif-read';
 const MAX_STORED = 200;
 const SNAP_KEY = 'er-snap';
-// Increment whenever WarmLeadFP / ColdLeadFP shape changes.
-// A version mismatch causes loadSnapshot to return null so the stale
-// baseline is discarded and no bulk false-positives fire on reload.
-const SNAP_VERSION = 3;
+const WARM_REG_KEY = 'er-warm-snos'; // tracks all known warm lead SNOs independently of the snapshot
+// Increment when ColdLeadFP/WarmLeadFP schema changes in a way that breaks old snapshots.
+// Migration in loadSnapshot: keep cold FPs (compatible), clear warm FPs (re-detect recent leads).
+const SNAP_VERSION = 4;
+// New warm lead notifications only fire for leads added within this many days.
+// Prevents bulk false-positives when the warm-FP baseline is cleared (e.g. after a version bump).
+const NEW_LEAD_DAYS = 2;
 // Same event is suppressed if it already fired within this window (prevents repeated 15s-poll noise).
 // 2 minutes is enough to cover several polls on unchanged data without blocking rapid real changes.
 const DEDUP_WINDOW = 120_000; // 2 minutes
@@ -67,10 +70,31 @@ export function loadSnapshot(): DataSnapshot | null {
     const raw = localStorage.getItem(SNAP_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    // Reject snapshots from an older schema — prevents bulk false-positives after deployments
-    if (!parsed.v || parsed.v < SNAP_VERSION) return null;
-    return parsed.snap as DataSnapshot;
+    if (!parsed.snap) return null;
+    const snap = parsed.snap as DataSnapshot;
+    if (!parsed.v || parsed.v < SNAP_VERSION) {
+      // Migration: preserve cold lead fingerprints (they're schema-compatible) so we don't
+      // generate false-positive cold notifications. Clear warm FPs so the date-guarded
+      // new-lead check can re-detect leads added in the last NEW_LEAD_DAYS days (e.g. if
+      // the baseline was established after those leads were already in the sheet).
+      snap.warmFP = {};
+      snap.warmLeads = 0;
+    }
+    return snap;
   } catch { return null; }
+}
+
+export function loadWarmSnos(): Set<string> {
+  try {
+    const raw = localStorage.getItem(WARM_REG_KEY);
+    if (!raw) return new Set();
+    return new Set(JSON.parse(raw) as string[]);
+  } catch { return new Set(); }
+}
+
+export function saveWarmSnos(snos: string[]): void {
+  try { localStorage.setItem(WARM_REG_KEY, JSON.stringify(snos)); }
+  catch { /* storage may be unavailable */ }
 }
 
 export function loadNotifications(): Notification[] {
@@ -214,6 +238,9 @@ export function diffSnapshots(
   prev: DataSnapshot,
   curr: DataSnapshot,
   data: DashboardData,
+  /** Optional separate warm-SNO registry. When provided, used instead of prev.warmFP
+   *  for new-lead detection so that snapshot resets don't cause missed notifications. */
+  prevWarmSnos?: Set<string>,
 ): Notification[] {
   const notifs: Notification[] = [];
   const now = Date.now();
@@ -234,7 +261,21 @@ export function diffSnapshots(
     return `${names.slice(0, 3).join(', ')} +${names.length - 3} more`;
   };
 
-  const newWarm = data.warm.leads.filter(l => l.sno && !prev.warmFP[l.sno]);
+  // Use the registry (if populated) for new-lead detection; fall back to snapshot warmFP.
+  // The registry survives snapshot version resets, so a baseline discard never hides new leads.
+  const knownWarmSnos = prevWarmSnos && prevWarmSnos.size > 0
+    ? prevWarmSnos
+    : new Set(Object.keys(prev.warmFP));
+  const newWarm = data.warm.leads.filter(l => {
+    if (!l.sno || knownWarmSnos.has(l.sno)) return false;
+    // Date guard: only notify for leads added within the last NEW_LEAD_DAYS days.
+    // Prevents bulk false-positives when the warm baseline is cleared after a version bump.
+    if (l.date) {
+      const ageDays = (Date.now() - new Date(l.date + 'T00:00:00').getTime()) / 86400000;
+      if (ageDays > NEW_LEAD_DAYS) return false;
+    }
+    return true;
+  });
   if (newWarm.length > 0) {
     const snos = newWarm.map(l => l.sno).filter(Boolean) as string[];
     const display = warmNames(snos);

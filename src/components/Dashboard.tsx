@@ -11,7 +11,7 @@ import { IcGrid, IcMail, IcLinkedin, IcTrend, IcRows, IcCompare, IcSun, IcMoon, 
 import { LogoMark } from './Logo';
 import { NotificationBell } from './NotificationBell';
 import type { Notification, DataSnapshot } from '@/lib/notifications';
-import { loadNotifications, saveNotifications, getReadTs, markRead, makeSnapshot, diffSnapshots, saveSnapshot, loadSnapshot, deduplicateNotifs } from '@/lib/notifications';
+import { loadNotifications, saveNotifications, getReadTs, markRead, makeSnapshot, diffSnapshots, saveSnapshot, loadSnapshot, deduplicateNotifs, loadWarmSnos, saveWarmSnos } from '@/lib/notifications';
 
 type Scraper = 'api' | 'gmap';
 type SubView = 'email' | 'linkedin' | 'followups';
@@ -58,6 +58,7 @@ export default function Dashboard() {
   const [readTs, setReadTs] = useState(0);
   const unreadCount = useMemo(() => notifications.filter(n => n.ts > readTs).length, [notifications, readTs]);
   const prevSnapshotRef = useRef<DataSnapshot | null>(null);
+  const warmSnosRef = useRef<Set<string>>(new Set());
   const [highlightSnos, setHighlightSnos] = useState<string[]>([]);
   const [highlightPipe, setHighlightPipe] = useState<'cold' | 'warm'>('warm');
   // Load persisted notifications after mount (localStorage unavailable during SSR)
@@ -66,6 +67,7 @@ export default function Dashboard() {
       setNotifications(loadNotifications());
       setReadTs(getReadTs());
       prevSnapshotRef.current = loadSnapshot();
+      warmSnosRef.current = loadWarmSnos(); // warm SNO registry — survives snapshot resets
     } catch { /* ignore */ }
   }, []);
 
@@ -135,10 +137,12 @@ export default function Dashboard() {
     const snap = makeSnapshot(data);
     const prev = prevSnapshotRef.current;
     if (prev) {
-      const newNotifs = diffSnapshots(prev, snap, data);
+      // Pass the warm SNO registry so new-lead detection works even after a snapshot reset.
+      // Falls back to prev.warmFP when the registry is empty (first ever visit).
+      const prevWarmSnos = warmSnosRef.current.size > 0 ? warmSnosRef.current : undefined;
+      const newNotifs = diffSnapshots(prev, snap, data, prevWarmSnos);
       if (newNotifs.length > 0) {
         setNotifications(all => {
-          // Suppress any event whose type+pipeline+snos key already fired in the last 30 min
           const trulyNew = deduplicateNotifs(newNotifs, all);
           if (!trulyNew.length) return all;
           const updated = [...all, ...trulyNew].slice(-200);
@@ -147,6 +151,10 @@ export default function Dashboard() {
         });
       }
     }
+    // Keep the warm SNO registry up to date — this is what persists across snapshot resets.
+    const currentSnos = (data.warm.leads || []).map(l => l.sno).filter(Boolean) as string[];
+    warmSnosRef.current = new Set(currentSnos);
+    saveWarmSnos(currentSnos);
     saveSnapshot(snap);
     prevSnapshotRef.current = snap;
   }, [data]);
