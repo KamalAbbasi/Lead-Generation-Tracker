@@ -5,10 +5,9 @@ import { OverviewView, EmailView, LinkedinView, FollowupsView, CompareView } fro
 import { LeadsView } from './LeadsView';
 import { WarmOverview, WarmSources, WarmOutreach, WarmOutcomes } from './WarmViews';
 import { WarmLeadsView } from './WarmLeadsView';
-import { AllLeadsView } from './AllLeadsView';
 import { RangePicker } from './RangePicker';
 import type { DateRange } from '@/lib/format';
-import { IcGrid, IcMail, IcLinkedin, IcTrend, IcRows, IcCompare, IcSun, IcMoon, IcDatabase, IcMapPin, IcChevronRight, IcLogout, IcSend, IcChart, IcSnow, IcFlame, IcSidebar, IcRefresh, IcLayers } from './icons';
+import { IcGrid, IcMail, IcLinkedin, IcTrend, IcRows, IcCompare, IcSun, IcMoon, IcDatabase, IcMapPin, IcChevronRight, IcLogout, IcSend, IcChart, IcSnow, IcFlame, IcSidebar, IcRefresh } from './icons';
 import { LogoMark } from './Logo';
 import { NotificationBell } from './NotificationBell';
 import type { Notification, DataSnapshot } from '@/lib/notifications';
@@ -17,7 +16,7 @@ import { loadNotifications, saveNotifications, getReadTs, markRead, makeSnapshot
 type Scraper = 'api' | 'gmap';
 type SubView = 'email' | 'linkedin' | 'followups';
 type Nav = 'overview' | 'compare' | 'leads' | `${Scraper}:${SubView}`;
-type WarmNav = 'overview' | 'sources' | 'outreach' | 'outcomes' | 'leads' | 'all';
+type WarmNav = 'overview' | 'sources' | 'outreach' | 'outcomes' | 'leads';
 
 const SCRAPER_NAME: Record<Scraper, string> = { api: 'API Leads Finder', gmap: 'Google Map Leads' };
 const SUBS: { key: SubView; label: string; Icon: (p: object) => React.ReactElement }[] = [
@@ -31,7 +30,6 @@ const WARM_NAV: { key: WarmNav; label: string; Icon: (p: object) => React.ReactE
   { key: 'outreach', label: 'Outreach', Icon: IcSend },
   { key: 'outcomes', label: 'Outcomes', Icon: IcChart },
   { key: 'leads', label: 'Warm Leads', Icon: IcRows },
-  { key: 'all', label: 'All Leads', Icon: IcLayers },
 ];
 const WARM_TITLE: Record<WarmNav, [string, string]> = {
   overview: ['Warm Overview', 'Inbound & marketplace leads'],
@@ -39,7 +37,6 @@ const WARM_TITLE: Record<WarmNav, [string, string]> = {
   outreach: ['Outreach', 'Contact effort on warm leads'],
   outcomes: ['Outcomes', 'Lead status & active leads'],
   leads: ['Warm Leads', 'All warm leads · Master Sheet'],
-  all: ['All Leads', 'Warm + Cold leads combined'],
 };
 
 export default function Dashboard() {
@@ -220,7 +217,6 @@ export default function Dashboard() {
       : warmNav === 'sources' ? <WarmSources w={w} range={range} />
       : warmNav === 'outreach' ? <WarmOutreach w={w} range={range} />
       : warmNav === 'outcomes' ? <WarmOutcomes w={w} range={range} />
-      : warmNav === 'all' ? <AllLeadsView data={data} />
       : <WarmLeadsView w={w} highlightSnos={highlightPipe === 'warm' ? highlightSnos : []} onHighlightClear={() => setHighlightSnos([])} />;
   } else if (nav === 'overview') body = <OverviewView d={data} range={range} />;
   else if (nav === 'compare') body = <CompareView d={data} range={range} />;
