@@ -51,9 +51,10 @@ const SNAP_KEY = 'er-snap';
 // Increment whenever WarmLeadFP / ColdLeadFP shape changes.
 // A version mismatch causes loadSnapshot to return null so the stale
 // baseline is discarded and no bulk false-positives fire on reload.
-const SNAP_VERSION = 2;
-// Same event is suppressed if it already fired within this window (prevents repeated 15s-poll noise)
-const DEDUP_WINDOW = 1_800_000; // 30 minutes
+const SNAP_VERSION = 3;
+// Same event is suppressed if it already fired within this window (prevents repeated 15s-poll noise).
+// 2 minutes is enough to cover several polls on unchanged data without blocking rapid real changes.
+const DEDUP_WINDOW = 120_000; // 2 minutes
 
 export function saveSnapshot(snap: DataSnapshot): void {
   try {
@@ -98,7 +99,7 @@ export function markRead(): void {
 
 /**
  * Remove notifications from newNotifs whose type+pipeline+snos key already appeared in
- * `existing` within the last 30 minutes. Also deduplicates within newNotifs itself.
+ * `existing` within the last 2 minutes. Also deduplicates within newNotifs itself.
  * This prevents the same event from inflating the unread counter on every 15-second poll.
  */
 export function deduplicateNotifs(newNotifs: Notification[], existing: Notification[]): Notification[] {
@@ -151,13 +152,21 @@ export function formatSnoList(snos: string[]): string {
   return `${snos.slice(0, 5).join(', ')}… (+${snos.length - 5} more)`;
 }
 
-// Content hashes — deterministic string over the fields we want to track for "any change"
+// Content hashes — deterministic string over all fields worth tracking.
+// Any field included here will trigger a "lead updated" notification when it changes.
+// Fields already covered by dedicated conditions (replied/opened/etc.) are still included
+// so that reversals (e.g. removing a check in the sheet) are also caught; the
+// alreadyCaptured guard in diffSnapshots prevents double-firing for the forward direction.
 function warmHash(l: WarmLead): string {
-  return [l.name, l.business, l.email, l.phone, l.country, l.service, l.source, l.qualification, l.date].join('§');
+  return [
+    l.name, l.business, l.email, l.phone, l.country, l.service, l.source,
+    l.qualification, l.date, l.leadStatus, l.active,
+  ].join('§');
 }
 function coldHash(l: Lead): string {
-  // Only name + company — emailStage/liStage/followupCount are tracked by dedicated conditions
-  return [l.name, l.company].join('§');
+  // Include stage fields so ANY status change fires a notification,
+  // not just the specific Replied / Opened / Accepted transitions.
+  return [l.name, l.company, l.stage, l.emailStage, l.liStage, String(l.followupCount)].join('§');
 }
 
 export function makeSnapshot(d: DashboardData): DataSnapshot {
