@@ -34,7 +34,7 @@ interface UserFormData {
 const defaultForm = (): UserFormData => ({
   firstName: '', lastName: '', username: '', password: '', email: '',
   jobRole: '', department: 'Business Development',
-  permissions: ['warm', 'cold'],
+  permissions: ['warm', 'cold', 'reports'],
   accessDuration: 'always', accessStart: '09:00', accessEnd: '18:00',
   isAdmin: false, isActive: true,
 });

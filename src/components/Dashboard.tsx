@@ -290,6 +290,23 @@ export default function Dashboard() {
     else { title = 'Follow-ups'; sub = name; }
   }
 
+  // Permission helpers — admins always have full access; non-admins checked against permissions array.
+  // While currentUser is still loading (null) we default to restricted rather than open access,
+  // so there is no flash of unrestricted content before the session response arrives.
+  const hasWarm = currentUser?.isAdmin === true || (currentUser?.permissions ?? []).includes('warm');
+  const hasCold = currentUser?.isAdmin === true || (currentUser?.permissions ?? []).includes('cold');
+
+  // Shown when a user navigates to a data view they are not authorised to see.
+  const AccessDenied = () => (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '60vh', gap: '1rem', textAlign: 'center' }}>
+      <IcLock style={{ width: 48, height: 48, opacity: 0.4 }} />
+      <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--text)' }}>Access Denied</div>
+      <div style={{ fontSize: '0.95rem', color: 'var(--text-2)', maxWidth: 360 }}>
+        You don&rsquo;t have permission to view this data. Contact your administrator to request access.
+      </div>
+    </div>
+  );
+
   if (!data) {
     return (
       <div className="loading-wrap">
@@ -310,20 +327,31 @@ export default function Dashboard() {
   let body: React.ReactNode;
   if (pipe === 'warm') {
     const w = data.warm;
-    body = warmNav === 'overview' ? <WarmOverview w={w} range={range} />
-      : warmNav === 'sources' ? <WarmSources w={w} range={range} />
-      : warmNav === 'outreach' ? <WarmOutreach w={w} range={range} />
-      : warmNav === 'outcomes' ? <WarmOutcomes w={w} range={range} />
-      : <WarmLeadsView w={w} highlightSnos={highlightPipe === 'warm' ? highlightSnos : []} onHighlightClear={() => setHighlightSnos([])} />;
+    if (warmNav === 'leads' && !hasWarm) {
+      body = <AccessDenied />;
+    } else {
+      body = warmNav === 'overview' ? <WarmOverview w={w} range={range} />
+        : warmNav === 'sources' ? <WarmSources w={w} range={range} />
+        : warmNav === 'outreach' ? <WarmOutreach w={w} range={range} />
+        : warmNav === 'outcomes' ? <WarmOutcomes w={w} range={range} />
+        : <WarmLeadsView w={w} highlightSnos={highlightPipe === 'warm' ? highlightSnos : []} onHighlightClear={() => setHighlightSnos([])} />;
+    }
   } else if (nav === 'overview') body = <OverviewView d={data} range={range} />;
   else if (nav === 'compare') body = <CompareView d={data} range={range} />;
-  else if (nav === 'leads') body = <LeadsView data={data} highlightEmails={highlightPipe === 'cold' ? highlightSnos : []} onHighlightClear={() => setHighlightSnos([])} />;
-  else {
+  else if (nav === 'leads') {
+    body = hasCold
+      ? <LeadsView data={data} highlightEmails={highlightPipe === 'cold' ? highlightSnos : []} onHighlightClear={() => setHighlightSnos([])} />
+      : <AccessDenied />;
+  } else {
     const [sk, vk] = nav.split(':') as [Scraper, SubView];
-    const s = data.scrapers[sk];
-    body = vk === 'email' ? <EmailView s={s} range={range} />
-      : vk === 'linkedin' ? <LinkedinView s={s} range={range} />
-      : <FollowupsView s={s} range={range} />;
+    if (!hasCold) {
+      body = <AccessDenied />;
+    } else {
+      const s = data.scrapers[sk];
+      body = vk === 'email' ? <EmailView s={s} range={range} />
+        : vk === 'linkedin' ? <LinkedinView s={s} range={range} />
+        : <FollowupsView s={s} range={range} />;
+    }
   }
 
   const GroupIcon: Record<Scraper, (p: object) => React.ReactElement> = { api: IcDatabase, gmap: IcMapPin };
@@ -336,25 +364,11 @@ export default function Dashboard() {
           <div><div className="brand-name">Lead Pulse</div><div className="brand-sub">East River</div></div>
         </div>
 
-        {/* pipeline mode switch — hidden when user lacks access to a pipeline */}
-        {(() => {
-          const perms = currentUser?.permissions ?? ['warm', 'cold'];
-          const hasWarm = currentUser?.isAdmin || perms.includes('warm');
-          const hasCold = currentUser?.isAdmin || perms.includes('cold');
-          if (!hasWarm && !hasCold) return null;
-          if (hasWarm && hasCold) return (
-            <div className="pipe-switch">
-              <button className={`warm${pipe === 'warm' ? ' on' : ''}`} onClick={() => setPipe('warm')}><IcFlame /> Warm</button>
-              <button className={`cold${pipe === 'cold' ? ' on' : ''}`} onClick={() => setPipe('cold')}><IcSnow /> Cold</button>
-            </div>
-          );
-          return (
-            <div className="pipe-switch">
-              {hasWarm && <button className="warm on" style={{ width: '100%' }}><IcFlame /> Warm</button>}
-              {hasCold && <button className="cold on" style={{ width: '100%' }}><IcSnow /> Cold</button>}
-            </div>
-          );
-        })()}
+        {/* pipeline mode switch — always shown so users can reach stats for both pipelines */}
+        <div className="pipe-switch">
+          <button className={`warm${pipe === 'warm' ? ' on' : ''}`} onClick={() => setPipe('warm')}><IcFlame /> Warm</button>
+          <button className={`cold${pipe === 'cold' ? ' on' : ''}`} onClick={() => setPipe('cold')}><IcSnow /> Cold</button>
+        </div>
 
         {pipe === 'cold' ? (
           <>
