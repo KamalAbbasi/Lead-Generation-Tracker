@@ -70,13 +70,17 @@ const KV_KEY = 'er:users:store';
 
 // Module-level cache shared across requests on the same Lambda instance.
 let instanceCache: Store | null = null;
+// Set to true when a KV read throws — prevents ensureAdminExists from re-seeding
+// the default admin and wiping real data that is temporarily unreachable.
+let kvReadFailed = false;
 
-function useKV(): boolean {
+export function useKV(): boolean {
   return !!(process.env.VERCEL && process.env.KV_REST_API_URL);
 }
 
 async function readStore(): Promise<Store> {
   if (instanceCache) return JSON.parse(JSON.stringify(instanceCache));
+  kvReadFailed = false;
 
   if (useKV()) {
     try {
@@ -87,6 +91,7 @@ async function readStore(): Promise<Store> {
       return JSON.parse(JSON.stringify(store));
     } catch (e) {
       console.error('[users] KV read failed:', e);
+      kvReadFailed = true;
       return { version: 1, nextId: 1, users: [] };
     }
   }
@@ -106,19 +111,17 @@ async function readStore(): Promise<Store> {
 }
 
 async function writeStore(store: Store): Promise<void> {
-  instanceCache = JSON.parse(JSON.stringify(store));
-
   if (useKV()) {
-    try {
-      const { kv } = await import('@vercel/kv');
-      await kv.set(KV_KEY, store);
-    } catch (e) {
-      console.error('[users] KV write failed:', e);
-    }
+    // Throws on failure — callers must handle this so the UI sees an error
+    // instead of showing success while the actual KV still holds old data.
+    const { kv } = await import('@vercel/kv');
+    await kv.set(KV_KEY, store);
+    instanceCache = JSON.parse(JSON.stringify(store));
     return;
   }
 
   // Local: JSON file
+  instanceCache = JSON.parse(JSON.stringify(store));
   const dataDir = path.join(process.cwd(), 'data');
   const dataFile = path.join(dataDir, 'users.json');
   try {
@@ -137,6 +140,12 @@ export async function ensureAdminExists(): Promise<void> {
   bootstrapped = true;
   const store = await readStore();
   if (store.users.length > 0) return;
+  // If the KV read threw, we don't know the real state — skip seeding to avoid
+  // overwriting real data with the default admin on a transient network failure.
+  if (kvReadFailed) {
+    console.warn('[users] Skipping admin seed — KV read failed');
+    return;
+  }
   const hash = await bcrypt.hash('East.1234', 12);
   const now = new Date().toISOString();
   const admin: User = {

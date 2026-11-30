@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { verifySession, SESSION_COOKIE } from '@/lib/auth';
-import { getUserById, updateUser } from '@/lib/users';
+import { getUserById, updateUser, useKV } from '@/lib/users';
 import fs from 'fs';
 import path from 'path';
 
@@ -15,6 +15,37 @@ const EXT: Record<string, string> = {
   'image/webp': '.webp', 'image/gif': '.gif',
 };
 const MAX_BYTES = 2 * 1024 * 1024; // 2 MB
+
+// GET — serve photo from KV (Vercel) or redirect to public path (local)
+export async function GET(_req: Request, { params }: Ctx) {
+  const { id } = await params;
+  const uid = parseInt(id, 10);
+  if (isNaN(uid)) return new Response('Not found', { status: 404 });
+
+  if (useKV()) {
+    try {
+      const { kv } = await import('@vercel/kv');
+      const dataUrl = await kv.get<string>(`er:photo:${uid}`);
+      if (!dataUrl || typeof dataUrl !== 'string') {
+        return new Response('Not found', { status: 404 });
+      }
+      const [header, b64] = dataUrl.split(',');
+      const contentType = header?.match(/data:([^;]+)/)?.[1] ?? 'image/jpeg';
+      const bytes = Buffer.from(b64 ?? '', 'base64');
+      return new Response(bytes, {
+        headers: {
+          'Content-Type': contentType,
+          'Cache-Control': 'private, max-age=3600',
+        },
+      });
+    } catch (e) {
+      console.error('[photo] KV read failed:', e);
+      return new Response('Error', { status: 500 });
+    }
+  }
+
+  return new Response('Not found', { status: 404 });
+}
 
 export async function POST(req: Request, { params }: Ctx) {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
@@ -50,22 +81,44 @@ export async function POST(req: Request, { params }: Ctx) {
     return NextResponse.json({ error: 'Image must be under 2 MB' }, { status: 400 });
   }
 
-  const uploadDir = path.join(process.cwd(), 'public', 'uploads', 'photos');
-  if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
-
-  // Remove old photo
-  if (existing.photoPath) {
-    const oldFile = path.join(process.cwd(), 'public', existing.photoPath);
-    if (fs.existsSync(oldFile)) {
-      try { fs.unlinkSync(oldFile); } catch { /* ignore */ }
+  // On Vercel: store photo as base64 data URL in KV, serve via GET /api/users/[id]/photo
+  if (useKV()) {
+    try {
+      const { kv } = await import('@vercel/kv');
+      const b64 = Buffer.from(bytes).toString('base64');
+      const dataUrl = `data:${file.type};base64,${b64}`;
+      await kv.set(`er:photo:${uid}`, dataUrl);
+      const photoPath = `/api/users/${uid}/photo`;
+      const updated = await updateUser(uid, { photoPath });
+      return NextResponse.json(updated);
+    } catch (e) {
+      console.error('[photo] KV write failed:', e);
+      return NextResponse.json({ error: 'Failed to save photo. Please try again.' }, { status: 500 });
     }
   }
 
-  const ext = EXT[file.type] ?? '.jpg';
-  const fileName = `${uid}${ext}`;
-  fs.writeFileSync(path.join(uploadDir, fileName), Buffer.from(bytes));
+  // Local dev: write to public/uploads/photos/
+  const uploadDir = path.join(process.cwd(), 'public', 'uploads', 'photos');
+  try {
+    if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
 
-  const photoPath = `/uploads/photos/${fileName}`;
-  const updated = await updateUser(uid, { photoPath });
-  return NextResponse.json(updated);
+    // Remove old photo
+    if (existing.photoPath && existing.photoPath.startsWith('/uploads/')) {
+      const oldFile = path.join(process.cwd(), 'public', existing.photoPath);
+      if (fs.existsSync(oldFile)) {
+        try { fs.unlinkSync(oldFile); } catch { /* ignore */ }
+      }
+    }
+
+    const ext = EXT[file.type] ?? '.jpg';
+    const fileName = `${uid}${ext}`;
+    fs.writeFileSync(path.join(uploadDir, fileName), Buffer.from(bytes));
+
+    const photoPath = `/uploads/photos/${fileName}`;
+    const updated = await updateUser(uid, { photoPath });
+    return NextResponse.json(updated);
+  } catch (e) {
+    console.error('[photo] local write failed:', e);
+    return NextResponse.json({ error: 'Failed to save photo.' }, { status: 500 });
+  }
 }

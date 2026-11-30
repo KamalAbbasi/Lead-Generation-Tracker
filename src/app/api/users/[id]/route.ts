@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
-import { verifySession, SESSION_COOKIE } from '@/lib/auth';
+import { verifySession, createSession, SESSION_COOKIE, sessionMaxAge } from '@/lib/auth';
 import { getUserById, updateUser, deleteUser } from '@/lib/users';
 import type { UpdateUserInput } from '@/lib/users';
 
@@ -60,10 +60,34 @@ export async function PUT(req: Request, { params }: Ctx) {
 
   try {
     const updated = await updateUser(uid, body);
-    return NextResponse.json(updated);
+    const res = NextResponse.json(updated);
+
+    // If the user updated their own username, refresh the session JWT so the
+    // new username takes effect immediately (avoids change-password breakage).
+    if (isOwnProfile && body.username && body.username !== session.sub) {
+      const newToken = await createSession({
+        sub: updated.username,
+        userId: updated.id,
+        isAdmin: updated.isAdmin,
+        permissions: updated.permissions,
+        accessStart: updated.accessStart,
+        accessEnd: updated.accessEnd,
+        accountExpiresAt: updated.expirationDate,
+      });
+      res.cookies.set(SESSION_COOKIE, newToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/',
+        maxAge: sessionMaxAge,
+      });
+    }
+
+    return res;
   } catch (e) {
     const msg = e instanceof Error ? e.message : 'Update failed';
-    return NextResponse.json({ error: msg }, { status: 400 });
+    const status = msg.includes('KV') || msg.includes('Redis') ? 500 : 400;
+    return NextResponse.json({ error: msg }, { status });
   }
 }
 
