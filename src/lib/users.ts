@@ -70,9 +70,12 @@ const KV_KEY = 'er:users:store';
 
 // Module-level cache shared across requests on the same Lambda instance.
 let instanceCache: Store | null = null;
-// Set to true when a KV read throws — prevents ensureAdminExists from re-seeding
-// the default admin and wiping real data that is temporarily unreachable.
+// kvReadFailed: kv.get threw (network error, rate limit, etc.) — real state unknown.
+// kvKeyAbsent:  kv.get returned null — key does not exist → safe to seed on first deploy.
+// ensureAdminExists only seeds when kvKeyAbsent is true (or local file is missing).
+// It NEVER seeds when kvReadFailed is true, preventing accidental user data wipe.
 let kvReadFailed = false;
+let kvKeyAbsent = false;
 
 export function useKV(): boolean {
   return !!(process.env.VERCEL && process.env.KV_REST_API_URL);
@@ -81,14 +84,19 @@ export function useKV(): boolean {
 async function readStore(): Promise<Store> {
   if (instanceCache) return JSON.parse(JSON.stringify(instanceCache));
   kvReadFailed = false;
+  kvKeyAbsent = false;
 
   if (useKV()) {
     try {
       const { kv } = await import('@vercel/kv');
       const data = await kv.get<Store>(KV_KEY);
-      const store = data ?? { version: 1, nextId: 1, users: [] };
-      instanceCache = store;
-      return JSON.parse(JSON.stringify(store));
+      if (data === null) {
+        // Key truly does not exist yet — first deployment or key was manually deleted.
+        kvKeyAbsent = true;
+        return { version: 1, nextId: 1, users: [] };
+      }
+      instanceCache = data;
+      return JSON.parse(JSON.stringify(data));
     } catch (e) {
       console.error('[users] KV read failed:', e);
       kvReadFailed = true;
@@ -140,10 +148,15 @@ export async function ensureAdminExists(): Promise<void> {
   bootstrapped = true;
   const store = await readStore();
   if (store.users.length > 0) return;
-  // If the KV read threw, we don't know the real state — skip seeding to avoid
-  // overwriting real data with the default admin on a transient network failure.
+  // On Vercel: only seed when the KV key is confirmed absent (first deploy).
+  // Any other outcome — read error, key exists but somehow empty — skips seeding
+  // so we never accidentally wipe real user data with the hardcoded default admin.
   if (kvReadFailed) {
-    console.warn('[users] Skipping admin seed — KV read failed');
+    console.warn('[users] Skipping admin seed — KV read failed, real state unknown');
+    return;
+  }
+  if (useKV() && !kvKeyAbsent) {
+    console.warn('[users] Skipping admin seed — KV key exists (empty store is unexpected)');
     return;
   }
   const hash = await bcrypt.hash('East.1234', 12);
