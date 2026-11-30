@@ -17,7 +17,7 @@ export async function GET() {
   if (!(await requireAdmin())) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
-  return NextResponse.json(getAllUsers());
+  return NextResponse.json(await getAllUsers());
 }
 
 export async function POST(req: Request) {
