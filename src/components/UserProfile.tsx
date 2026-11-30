@@ -14,7 +14,7 @@ export default function UserProfile() {
   const [user, setUser] = useState<UserPublic | null>(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState({ firstName: '', lastName: '', username: '', jobRole: '' });
+  const [form, setForm] = useState({ firstName: '', lastName: '', username: '', email: '', jobRole: '' });
   const [formErr, setFormErr] = useState('');
   const [saving, setSaving] = useState(false);
   const [pwForm, setPwForm] = useState({ current: '', next: '', confirm: '' });
@@ -30,7 +30,7 @@ export default function UserProfile() {
       if (r.ok) {
         const u: UserPublic = await r.json();
         setUser(u);
-        setForm({ firstName: u.firstName, lastName: u.lastName, username: u.username, jobRole: u.jobRole });
+        setForm({ firstName: u.firstName, lastName: u.lastName, username: u.username, email: u.email || '', jobRole: u.jobRole });
       }
       setLoading(false);
     })();
@@ -39,7 +39,7 @@ export default function UserProfile() {
   const startEdit = () => { setEditing(true); setFormErr(''); };
   const cancelEdit = () => {
     if (!user) return;
-    setForm({ firstName: user.firstName, lastName: user.lastName, username: user.username, jobRole: user.jobRole });
+    setForm({ firstName: user.firstName, lastName: user.lastName, username: user.username, email: user.email || '', jobRole: user.jobRole });
     setEditing(false); setFormErr('');
   };
 
@@ -54,7 +54,7 @@ export default function UserProfile() {
     try {
       const r = await fetch(`/api/users/${user.id}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ firstName: form.firstName.trim(), lastName: form.lastName.trim(), username: form.username.trim(), jobRole: form.jobRole.trim() }),
+        body: JSON.stringify({ firstName: form.firstName.trim(), lastName: form.lastName.trim(), username: form.username.trim(), email: form.email.trim(), jobRole: form.jobRole.trim() }),
       });
       const data = await r.json();
       if (!r.ok) { setFormErr(data.error || 'Save failed.'); return; }
@@ -143,6 +143,9 @@ export default function UserProfile() {
               </div>
               <div className="um-row">
                 <div className="um-field"><label>Username *</label><input value={form.username} onChange={e => setForm(f => ({ ...f, username: e.target.value }))} /></div>
+                <div className="um-field"><label>Email</label><input type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} placeholder="you@example.com" /></div>
+              </div>
+              <div className="um-row">
                 <div className="um-field"><label>Job Role</label><input value={form.jobRole} onChange={e => setForm(f => ({ ...f, jobRole: e.target.value }))} placeholder="e.g. Sales Manager" /></div>
               </div>
               <div className="um-modal-foot">
@@ -155,6 +158,7 @@ export default function UserProfile() {
               <div className="up-info-item"><div className="up-info-label">First Name</div><div className="up-info-val">{user.firstName}</div></div>
               <div className="up-info-item"><div className="up-info-label">Last Name</div><div className="up-info-val">{user.lastName}</div></div>
               <div className="up-info-item"><div className="up-info-label">Username</div><div className="up-info-val">@{user.username}</div></div>
+              <div className="up-info-item"><div className="up-info-label">Email</div><div className="up-info-val">{user.email || '—'}</div></div>
               <div className="up-info-item"><div className="up-info-label">Job Role</div><div className="up-info-val">{user.jobRole || '—'}</div></div>
             </div>
           )}

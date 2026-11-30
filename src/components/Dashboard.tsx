@@ -86,8 +86,15 @@ export default function Dashboard() {
       prevSnapshotRef.current = loadSnapshot();
       maxWarmSnoRef.current = loadMaxWarmSno();
     } catch { /* ignore */ }
-    // Load current user from API
-    fetch('/api/auth/me').then(r => r.ok ? r.json() : null).then(u => { if (u) setCurrentUser(u); }).catch(() => {});
+  }, []);
+
+  // Refresh current user on window focus so sidebar reflects profile edits made on other pages
+  useEffect(() => {
+    const refresh = () =>
+      fetch('/api/auth/me').then(r => r.ok ? r.json() : null).then(u => { if (u) setCurrentUser(u); }).catch(() => {});
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
   }, []);
 
   // Close user menu when clicking outside

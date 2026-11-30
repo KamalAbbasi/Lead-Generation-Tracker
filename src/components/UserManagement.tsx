@@ -20,6 +20,7 @@ interface UserFormData {
   lastName: string;
   username: string;
   password: string;
+  email: string;
   jobRole: string;
   department: Department;
   permissions: Permission[];
@@ -31,7 +32,7 @@ interface UserFormData {
 }
 
 const defaultForm = (): UserFormData => ({
-  firstName: '', lastName: '', username: '', password: '',
+  firstName: '', lastName: '', username: '', password: '', email: '',
   jobRole: '', department: 'Business Development',
   permissions: ['warm', 'cold'],
   accessDuration: 'always', accessStart: '09:00', accessEnd: '18:00',
@@ -83,6 +84,7 @@ export default function UserManagement() {
     setEditUser(u);
     setForm({
       firstName: u.firstName, lastName: u.lastName, username: u.username, password: '',
+      email: u.email || '',
       jobRole: u.jobRole, department: u.department, permissions: [...u.permissions],
       accessDuration: u.accessDuration, accessStart: u.accessStart, accessEnd: u.accessEnd,
       isAdmin: u.isAdmin, isActive: u.isActive,
@@ -115,7 +117,8 @@ export default function UserManagement() {
     try {
       const payload: Record<string, unknown> = {
         firstName: form.firstName.trim(), lastName: form.lastName.trim(),
-        username: form.username.trim(), jobRole: form.jobRole.trim(),
+        username: form.username.trim(), email: form.email.trim(),
+        jobRole: form.jobRole.trim(),
         department: form.department, permissions: form.permissions,
         accessDuration: form.accessDuration, accessStart: form.accessStart,
         accessEnd: form.accessEnd, isAdmin: form.isAdmin, isActive: form.isActive,
@@ -281,9 +284,16 @@ export default function UserManagement() {
 
               <div className="um-row">
                 <div className="um-field">
+                  <label>Email</label>
+                  <input type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} placeholder="user@example.com" />
+                </div>
+                <div className="um-field">
                   <label>Job Role</label>
                   <input value={form.jobRole} onChange={e => setForm(f => ({ ...f, jobRole: e.target.value }))} placeholder="e.g. Sales Manager" />
                 </div>
+              </div>
+
+              <div className="um-row">
                 <div className="um-field">
                   <label>Department *</label>
                   <select value={form.department} onChange={e => setForm(f => ({ ...f, department: e.target.value as Department }))}>

@@ -26,7 +26,7 @@ export async function POST(req: Request) {
   }
 
   const body = await req.json().catch(() => ({})) as Partial<CreateUserInput>;
-  const { username, password, firstName, lastName, jobRole, department,
+  const { username, password, firstName, lastName, email, jobRole, department,
     permissions, accessDuration, accessStart, accessEnd, isAdmin } = body;
 
   if (!username || !password || !firstName || !lastName || !department ||
@@ -37,6 +37,7 @@ export async function POST(req: Request) {
   try {
     const user = await createUser({
       username, password, firstName, lastName,
+      email: email || '',
       jobRole: jobRole || '',
       department, permissions, accessDuration, accessStart, accessEnd,
       isAdmin: isAdmin ?? false,

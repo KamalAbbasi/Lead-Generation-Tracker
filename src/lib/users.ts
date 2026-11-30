@@ -15,6 +15,7 @@ export interface User {
   passwordHash: string;
   firstName: string;
   lastName: string;
+  email: string;
   jobRole: string;
   department: Department;
   permissions: Permission[];
@@ -37,6 +38,7 @@ export interface CreateUserInput {
   password: string;
   firstName: string;
   lastName: string;
+  email?: string;
   jobRole: string;
   department: Department;
   permissions: Permission[];
@@ -51,6 +53,7 @@ export interface UpdateUserInput {
   password?: string;
   firstName?: string;
   lastName?: string;
+  email?: string;
   jobRole?: string;
   department?: Department;
   permissions?: Permission[];
@@ -167,6 +170,7 @@ export async function ensureAdminExists(): Promise<void> {
     passwordHash: hash,
     firstName: 'Kamal',
     lastName: 'Uddin',
+    email: '',
     jobRole: 'Administrator',
     department: 'Admin',
     permissions: ['warm', 'cold', 'reports'],
@@ -234,6 +238,7 @@ export async function createUser(input: CreateUserInput): Promise<UserPublic> {
     passwordHash: hash,
     firstName: input.firstName,
     lastName: input.lastName,
+    email: input.email || '',
     jobRole: input.jobRole || '',
     department: input.department,
     permissions: input.permissions,
@@ -269,6 +274,7 @@ export async function updateUser(id: number, input: UpdateUserInput): Promise<Us
   if (input.password) user.passwordHash = await bcrypt.hash(input.password, 12);
   if (input.firstName !== undefined) user.firstName = input.firstName;
   if (input.lastName !== undefined) user.lastName = input.lastName;
+  if (input.email !== undefined) user.email = input.email;
   if (input.jobRole !== undefined) user.jobRole = input.jobRole;
   if (input.department !== undefined) user.department = input.department;
   if (input.permissions !== undefined) user.permissions = input.permissions;
