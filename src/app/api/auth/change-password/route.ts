@@ -23,7 +23,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'New password must be at least 6 characters' }, { status: 400 });
   }
 
-  const user = getUserByUsername(session.sub);
+  const user = await getUserByUsername(session.sub);
   if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 });
 
   const ok = await bcrypt.compare(currentPassword, user.passwordHash);

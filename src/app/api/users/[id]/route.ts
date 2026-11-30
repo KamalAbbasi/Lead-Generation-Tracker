@@ -27,7 +27,7 @@ export async function GET(_req: Request, { params }: Ctx) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  const user = getUserById(uid);
+  const user = await getUserById(uid);
   if (!user) return NextResponse.json({ error: 'User not found' }, { status: 404 });
   return NextResponse.json(user);
 }
@@ -81,7 +81,7 @@ export async function DELETE(_req: Request, { params }: Ctx) {
   }
 
   try {
-    deleteUser(uid);
+    await deleteUser(uid);
     return NextResponse.json({ ok: true });
   } catch (e) {
     const msg = e instanceof Error ? e.message : 'Delete failed';

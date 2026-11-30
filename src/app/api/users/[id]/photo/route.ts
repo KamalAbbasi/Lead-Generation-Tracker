@@ -30,7 +30,7 @@ export async function POST(req: Request, { params }: Ctx) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  const existing = getUserById(uid);
+  const existing = await getUserById(uid);
   if (!existing) return NextResponse.json({ error: 'User not found' }, { status: 404 });
 
   let formData: FormData;

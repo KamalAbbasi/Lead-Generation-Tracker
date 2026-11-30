@@ -1,5 +1,4 @@
-// User store — JSON file backed, server-side only.
-// On Vercel/serverless the cwd is read-only; writes go to /tmp instead.
+// User store — Vercel KV in production, JSON file locally.
 import fs from 'fs';
 import path from 'path';
 import bcrypt from 'bcryptjs';
@@ -20,11 +19,11 @@ export interface User {
   department: Department;
   permissions: Permission[];
   accessDuration: AccessDuration;
-  activationDate: string;        // ISO date yyyy-mm-dd
-  expirationDate: string | null; // ISO date or null
-  accessStart: string;           // HH:MM 24h (PKT)
-  accessEnd: string;             // HH:MM 24h (PKT)
-  photoPath: string | null;      // e.g. '/uploads/photos/1.jpg'
+  activationDate: string;
+  expirationDate: string | null;
+  accessStart: string;
+  accessEnd: string;
+  photoPath: string | null;
   isAdmin: boolean;
   isActive: boolean;
   createdAt: string;
@@ -65,52 +64,79 @@ export interface UpdateUserInput {
 
 // ---- Storage ----
 
-// Vercel and other serverless platforms set VERCEL=1 and have a read-only cwd.
-// We write to /tmp in those environments.
-const DATA_DIR = process.env.VERCEL
-  ? '/tmp/er-data'
-  : path.join(process.cwd(), 'data');
-const DATA_FILE = path.join(DATA_DIR, 'users.json');
-
 interface Store { version: number; nextId: number; users: User[] }
 
-// In-memory fallback: when the filesystem is completely unavailable we keep
-// the store in RAM for the lifetime of this Lambda instance so the admin
-// user stays accessible after bootstrapping even if writes fail.
-let memStore: Store | null = null;
+const KV_KEY = 'er:users:store';
 
-function readStore(): Store {
-  if (memStore) return JSON.parse(JSON.stringify(memStore)) as Store;
+// Module-level cache shared across requests on the same Lambda instance.
+let instanceCache: Store | null = null;
+
+function useKV(): boolean {
+  return !!(process.env.VERCEL && process.env.KV_REST_API_URL);
+}
+
+async function readStore(): Promise<Store> {
+  if (instanceCache) return JSON.parse(JSON.stringify(instanceCache));
+
+  if (useKV()) {
+    try {
+      const { kv } = await import('@vercel/kv');
+      const data = await kv.get<Store>(KV_KEY);
+      const store = data ?? { version: 1, nextId: 1, users: [] };
+      instanceCache = store;
+      return JSON.parse(JSON.stringify(store));
+    } catch (e) {
+      console.error('[users] KV read failed:', e);
+      return { version: 1, nextId: 1, users: [] };
+    }
+  }
+
+  // Local: JSON file
+  const dataDir = path.join(process.cwd(), 'data');
+  const dataFile = path.join(dataDir, 'users.json');
   try {
-    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-    if (!fs.existsSync(DATA_FILE)) return { version: 1, nextId: 1, users: [] };
-    return JSON.parse(fs.readFileSync(DATA_FILE, 'utf-8')) as Store;
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    if (!fs.existsSync(dataFile)) return { version: 1, nextId: 1, users: [] };
+    const store = JSON.parse(fs.readFileSync(dataFile, 'utf-8')) as Store;
+    instanceCache = store;
+    return JSON.parse(JSON.stringify(store));
   } catch {
     return { version: 1, nextId: 1, users: [] };
   }
 }
 
-function writeStore(store: Store): void {
+async function writeStore(store: Store): Promise<void> {
+  instanceCache = JSON.parse(JSON.stringify(store));
+
+  if (useKV()) {
+    try {
+      const { kv } = await import('@vercel/kv');
+      await kv.set(KV_KEY, store);
+    } catch (e) {
+      console.error('[users] KV write failed:', e);
+    }
+    return;
+  }
+
+  // Local: JSON file
+  const dataDir = path.join(process.cwd(), 'data');
+  const dataFile = path.join(dataDir, 'users.json');
   try {
-    if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(DATA_FILE, JSON.stringify(store, null, 2), 'utf-8');
-    memStore = null; // file is authoritative — clear the RAM copy
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(dataFile, JSON.stringify(store, null, 2), 'utf-8');
   } catch (e) {
-    // Filesystem unavailable (e.g. read-only cwd without /tmp) — keep in RAM
-    console.error('[users] writeStore failed, using in-memory store:', e);
-    memStore = JSON.parse(JSON.stringify(store)) as Store;
+    console.error('[users] file write failed:', e);
   }
 }
 
 // ---- Admin bootstrap ----
-// Seeds the administrator account if the store is empty.
-// Called once on first access.
+
 let bootstrapped = false;
 export async function ensureAdminExists(): Promise<void> {
   if (bootstrapped) return;
   bootstrapped = true;
-  const store = readStore();
-  if (store.users.length > 0) return; // already seeded
+  const store = await readStore();
+  if (store.users.length > 0) return;
   const hash = await bcrypt.hash('East.1234', 12);
   const now = new Date().toISOString();
   const admin: User = {
@@ -135,7 +161,7 @@ export async function ensureAdminExists(): Promise<void> {
   };
   store.users = [admin];
   store.nextId = 2;
-  writeStore(store);
+  await writeStore(store);
 }
 
 // ---- Expiration helpers ----
@@ -156,24 +182,24 @@ function strip(u: User): UserPublic {
 
 // ---- CRUD ----
 
-export function getAllUsers(): UserPublic[] {
-  const { users } = readStore();
+export async function getAllUsers(): Promise<UserPublic[]> {
+  const { users } = await readStore();
   return users.map(strip);
 }
 
-export function getUserById(id: number): UserPublic | null {
-  const { users } = readStore();
+export async function getUserById(id: number): Promise<UserPublic | null> {
+  const { users } = await readStore();
   const u = users.find(u => u.id === id);
   return u ? strip(u) : null;
 }
 
-export function getUserByUsername(username: string): User | null {
-  const { users } = readStore();
+export async function getUserByUsername(username: string): Promise<User | null> {
+  const { users } = await readStore();
   return users.find(u => u.username.toLowerCase() === username.toLowerCase()) ?? null;
 }
 
 export async function createUser(input: CreateUserInput): Promise<UserPublic> {
-  const store = readStore();
+  const store = await readStore();
   if (store.users.some(u => u.username.toLowerCase() === input.username.toLowerCase())) {
     throw new Error('Username already exists');
   }
@@ -202,12 +228,12 @@ export async function createUser(input: CreateUserInput): Promise<UserPublic> {
   };
   store.users.push(user);
   store.nextId++;
-  writeStore(store);
+  await writeStore(store);
   return strip(user);
 }
 
 export async function updateUser(id: number, input: UpdateUserInput): Promise<UserPublic> {
-  const store = readStore();
+  const store = await readStore();
   const idx = store.users.findIndex(u => u.id === id);
   if (idx === -1) throw new Error('User not found');
   const user = { ...store.users[idx] };
@@ -237,30 +263,30 @@ export async function updateUser(id: number, input: UpdateUserInput): Promise<Us
 
   user.updatedAt = new Date().toISOString();
   store.users[idx] = user;
-  writeStore(store);
+  await writeStore(store);
   return strip(user);
 }
 
-export function deleteUser(id: number): void {
-  const store = readStore();
+export async function deleteUser(id: number): Promise<void> {
+  const store = await readStore();
   const idx = store.users.findIndex(u => u.id === id);
   if (idx === -1) throw new Error('User not found');
   if (store.users[idx].isAdmin && store.users.filter(u => u.isAdmin).length === 1) {
     throw new Error('Cannot delete the only administrator');
   }
   store.users.splice(idx, 1);
-  writeStore(store);
+  await writeStore(store);
 }
 
 export async function verifyPassword(username: string, password: string): Promise<User | null> {
-  const user = getUserByUsername(username);
+  const user = await getUserByUsername(username);
   if (!user) return null;
   const ok = await bcrypt.compare(password, user.passwordHash);
   return ok ? user : null;
 }
 
 // ---- PKT time check ----
-// Returns current time as HH:MM in Pakistan Standard Time (UTC+5).
+
 export function getCurrentPKTTime(): string {
   const now = new Date();
   const utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
